@@ -6,4 +6,4 @@ Esta carpeta contiene los entregables de documentación y pruebas de la API REST
 
 - [TWM] Informe Técnico Postman Grupo 2.pdf
 - Enbu.postman_collection.json
-- -Minuta 22-11
+- Minuta 22-11
