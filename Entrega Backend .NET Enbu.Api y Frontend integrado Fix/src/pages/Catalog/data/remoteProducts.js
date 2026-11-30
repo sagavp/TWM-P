@@ -99,9 +99,18 @@ export function toStoreProduct(row) {
 
 export function mergeCatalog(localProducts, rows) {
   if (!Array.isArray(rows) || !rows.length) return localProducts;
-  const localNames = new Set(localProducts.map((product) => product.name.toLowerCase()));
-  const extra = rows
-    .map(toStoreProduct)
-    .filter((product) => product.name && !localNames.has(product.name.toLowerCase()));
-  return [...localProducts, ...extra];
+  const remoteList = rows.map(toStoreProduct).filter((product) => product.name);
+  const byName = new Map(remoteList.map((product) => [normalize(product.name), product]));
+  const updatedLocal = localProducts.map((product) => {
+    const match = byName.get(normalize(product.name));
+    if (!match) return product;
+    return {
+      ...product,
+      price: match.price,
+      ...(match.stock !== undefined ? { stock: match.stock } : {}),
+    };
+  });
+  const localNames = new Set(localProducts.map((product) => normalize(product.name)));
+  const extra = remoteList.filter((product) => !localNames.has(normalize(product.name)));
+  return [...updatedLocal, ...extra];
 }

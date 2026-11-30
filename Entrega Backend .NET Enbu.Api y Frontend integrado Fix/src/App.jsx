@@ -1,4 +1,4 @@
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import CssBaseline from '@mui/material/CssBaseline';
 import { ThemeProvider } from '@mui/material/styles';
 import LoginPage from './pages/LoginPage';
@@ -67,6 +67,7 @@ export default function App() {
           <Route path="/admin" element={<RequireRole role="administrador"><AdminDashboard /></RequireRole>} />
           <Route path="/admin/usuarios" element={<RequireRole role="administrador"><AdminUsers /></RequireRole>} />
           <Route path="/admin/categorias" element={<RequireRole role="administrador"><AdminCategories /></RequireRole>} />
+          <Route path="*" element={<Navigate to="/catalogo" replace />} />
             </Routes>
           </CartProvider>
         </FavoritesProvider>

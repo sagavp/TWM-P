@@ -712,7 +712,7 @@ public class ComprasController : ControllerBase
             var envio = body.TryGetProperty("envio", out var envProp) && envProp.TryGetDecimal(out var eVal) ? Math.Max(0, eVal) : 0m;
             var medio = body.TryGetProperty("medio", out var mProp) ? (mProp.GetString() ?? "Tarjeta") : "Tarjeta";
 
-            var purchasedItems = new List<(int ProductId, int Quantity, decimal Price)>();
+            var rawItems = new List<(int? ProductId, string? Name, int Quantity, decimal Price)>();
             if (body.TryGetProperty("productos", out var itemsProp) && itemsProp.ValueKind == JsonValueKind.Array)
             {
                 foreach (var item in itemsProp.EnumerateArray())
@@ -720,19 +720,43 @@ public class ComprasController : ControllerBase
                     var rawPid = item.TryGetProperty("producto", out var p1) ? p1.ToString()
                         : (item.TryGetProperty("productId", out var p2) ? p2.ToString() : "");
                     rawPid = Regex.Replace(rawPid, @"^(producto|servicio)-", "");
-                    if (int.TryParse(rawPid, out var pid) && pid > 0)
-                    {
-                        var qty = item.TryGetProperty("cantidad", out var q1) && q1.TryGetInt32(out var qv1) ? qv1
-                            : (item.TryGetProperty("quantity", out var q2) && q2.TryGetInt32(out var qv2) ? qv2 : 1);
-                        var price = item.TryGetProperty("precio", out var pr1) && pr1.TryGetDecimal(out var pv1) ? pv1 : 0m;
-                        if (qty < 1) qty = 1;
-                        purchasedItems.Add((pid, qty, Math.Max(0, price)));
-                    }
+                    int? parsedPid = int.TryParse(rawPid, out var pid) && pid > 0 ? pid : null;
+                    var itemName = item.TryGetProperty("nombre", out var nProp) ? nProp.GetString() : null;
+                    var qty = item.TryGetProperty("cantidad", out var q1) && q1.TryGetInt32(out var qv1) ? qv1
+                        : (item.TryGetProperty("quantity", out var q2) && q2.TryGetInt32(out var qv2) ? qv2 : 1);
+                    var price = item.TryGetProperty("precio", out var pr1) && pr1.TryGetDecimal(out var pv1) ? pv1 : 0m;
+                    if (qty < 1) qty = 1;
+                    rawItems.Add((parsedPid, itemName, qty, Math.Max(0, price)));
                 }
             }
 
             await using var conn = await _db.OpenConnectionAsync();
             await using var tx = await conn.BeginTransactionAsync();
+
+            var purchasedItems = new List<(int ProductId, int Quantity, decimal Price)>();
+            foreach (var (rawPid, itemName, qty, price) in rawItems)
+            {
+                var resolvedPid = rawPid;
+                if (!resolvedPid.HasValue && !string.IsNullOrWhiteSpace(itemName))
+                {
+                    var cleanName = itemName.Trim();
+                    await using var exactCmd = new NpgsqlCommand(
+                        "SELECT codigo_item FROM producto WHERE lower(nombre) = lower(@n) LIMIT 1", conn, tx);
+                    exactCmd.Parameters.AddWithValue("n", cleanName);
+                    var found = await exactCmd.ExecuteScalarAsync();
+                    if (found == null || found == DBNull.Value)
+                    {
+                        await using var likeCmd = new NpgsqlCommand(
+                            "SELECT codigo_item FROM producto WHERE nombre ILIKE @p LIMIT 1", conn, tx);
+                        likeCmd.Parameters.AddWithValue("p", $"%{cleanName}%");
+                        found = await likeCmd.ExecuteScalarAsync();
+                    }
+                    if (found != null && found != DBNull.Value)
+                        resolvedPid = Convert.ToInt32(found);
+                }
+                if (resolvedPid.HasValue && resolvedPid.Value > 0)
+                    purchasedItems.Add((resolvedPid.Value, qty, price));
+            }
 
             foreach (var (pid, qty, _) in purchasedItems)
             {
