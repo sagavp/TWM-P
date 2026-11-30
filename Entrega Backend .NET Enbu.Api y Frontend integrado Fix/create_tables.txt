@@ -1,0 +1,755 @@
+-- =============================================================================
+-- create_tables.txt -- Proyecto Compra-Venta
+-- CREATE TABLE y restricciones CHECK de todas las tablas.
+-- Ejecutar primero, sobre una base de datos vacía.
+-- =============================================================================
+
+CREATE TABLE REGION (
+    ID_Region     INTEGER PRIMARY KEY,
+    Nombre        VARCHAR(100) NOT NULL,
+    Superficie    INTEGER
+);
+
+CREATE TABLE PROVINCIA (
+    ID_Provincia  INTEGER PRIMARY KEY,
+    Nombre        VARCHAR(100) NOT NULL,
+    Superficie    INTEGER,
+    REGION_ID     INTEGER NOT NULL,
+    CONSTRAINT fk_provincia_region FOREIGN KEY (REGION_ID)
+        REFERENCES REGION (ID_Region)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+CREATE TABLE COMUNA (
+    ID_Comuna     INTEGER PRIMARY KEY,
+    Nombre        VARCHAR(100) NOT NULL,
+    Superficie    INTEGER,
+    PROVINCIA_ID  INTEGER NOT NULL,
+    CONSTRAINT fk_comuna_provincia FOREIGN KEY (PROVINCIA_ID)
+        REFERENCES PROVINCIA (ID_Provincia)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+
+-- ============================================================================
+-- BLOQUE 2: TABLAS DE DOMINIO / CATÁLOGO (sin dependencias)
+-- ============================================================================
+
+-- Regla 9: Estado del envío solo acepta estos 4 valores
+CREATE TABLE ESTADO_DESPACHO (
+    Nombre_estado VARCHAR(20) PRIMARY KEY,
+    Descripcion   VARCHAR(100),
+    CONSTRAINT chk_estado_despacho_valores CHECK (
+        Nombre_estado IN ('En Preparación', 'Despachado', 'En reparto', 'Entregado')
+    )
+);
+
+CREATE TABLE BANCO (
+    ID_Banco       INTEGER PRIMARY KEY,
+    Nombre_Banco   VARCHAR(30) NOT NULL,
+    Codigo_SBIF    VARCHAR(3)
+);
+
+CREATE TABLE CATEGORIA (
+    ID_CATEGORIA        INTEGER PRIMARY KEY,
+    Ubicacion_Pasillo   VARCHAR(30),
+    Nombre_categoria    VARCHAR(100) NOT NULL,
+    Descripcion         VARCHAR(100),
+    Activa              BOOLEAN DEFAULT TRUE
+);
+
+-- Regla 4 + Regla 10 (excepción): Expiracion puede ser una fecha futura
+CREATE TABLE INVENTARIO (
+    Codigo_Lote        INTEGER PRIMARY KEY,
+    Ubicacion_Pasillo   VARCHAR(30),
+    Expiracion         DATE,
+    CONSTRAINT chk_inventario_expiracion_min CHECK (
+        Expiracion >= DATE '1995-01-01'
+    )
+);
+
+-- Regla 4, 7 y 10 (excepción): fechas de oferta pueden ser futuras, pero
+-- Fecha_Inicio siempre debe ser menor que Fecha_Fin
+CREATE TABLE OFERTA (
+    ID_Oferta          INTEGER PRIMARY KEY,
+    Nombre_Promocion   VARCHAR(30) NOT NULL,
+    Porcentaje         DECIMAL(5,2),
+    Fecha_Inicio       DATE NOT NULL,
+    Fecha_Fin          DATE NOT NULL,
+    CONSTRAINT chk_oferta_fecha_min CHECK (Fecha_Inicio >= DATE '1995-01-01'),
+    CONSTRAINT chk_oferta_fechas CHECK (Fecha_Inicio < Fecha_Fin)
+);
+
+CREATE TABLE MEDIO_PAGO (
+    ID_MedioPago   INTEGER PRIMARY KEY,
+    Nombre_Medio   VARCHAR(20) NOT NULL,
+    Descripcion    VARCHAR(30),
+    Activo         BOOLEAN DEFAULT TRUE
+);
+
+-- Regla 4 y 10: fecha de solicitud entre 1995 y hoy
+CREATE TABLE COTIZACION (
+    Num_cotizacion    INTEGER PRIMARY KEY,
+    Fecha_Solicitud   DATE NOT NULL,
+    Estado            VARCHAR(30),
+    CONSTRAINT chk_cotizacion_fecha CHECK (
+        Fecha_Solicitud >= DATE '1995-01-01' AND Fecha_Solicitud <= CURRENT_DATE
+    ),
+    CONSTRAINT chk_cotizacion_estado CHECK (
+        Estado IN ('Solicitada', 'Respondida', 'Aceptada por el cliente', 'Expirada')
+    )
+);
+
+-- Regla 4 y 10: fecha de envío entre 1995 y hoy
+-- Fecha_Respuesta/Hora_Respuesta NULL = mensaje sin réplica registrada;
+-- una réplica exige que el mensaje haya sido leído y sea posterior al envío
+CREATE TABLE MENSAJERIA (
+    ID_Mensaje        INTEGER PRIMARY KEY,
+    Cuerpo            VARCHAR(40),
+    Estado_Lectura    BOOLEAN DEFAULT FALSE,
+    Archivo_Adjunto   VARCHAR(50),
+    Fecha_Envio       DATE,
+    Hora_Envio        TIME,
+    Fecha_Respuesta   DATE,
+    Hora_Respuesta    TIME,
+    CONSTRAINT chk_mensajeria_fecha_envio CHECK (
+        Fecha_Envio >= DATE '1995-01-01' AND Fecha_Envio <= CURRENT_DATE
+    ),
+    CONSTRAINT chk_mensajeria_respuesta_completa CHECK (
+        (Fecha_Respuesta IS NULL AND Hora_Respuesta IS NULL)
+        OR (Fecha_Respuesta IS NOT NULL AND Hora_Respuesta IS NOT NULL
+            AND Estado_Lectura = TRUE)
+    ),
+    CONSTRAINT chk_mensajeria_respuesta_fecha CHECK (
+        Fecha_Respuesta <= CURRENT_DATE
+        AND Fecha_Respuesta + Hora_Respuesta >= Fecha_Envio + Hora_Envio
+    )
+);
+
+-- Regla 4 y 10
+-- Fecha_Respuesta/Hora_Respuesta solo existen si hay Texto_Respuesta,
+-- y la respuesta nunca puede ser anterior a la pregunta
+CREATE TABLE PREGUNTAS (
+    ID_Preguntas     INTEGER PRIMARY KEY,
+    Texto_Pregunta   VARCHAR(50) NOT NULL,
+    Texto_Respuesta  VARCHAR(50),
+    Fecha            DATE,
+    Hora             TIME,
+    Fecha_Respuesta  DATE,
+    Hora_Respuesta   TIME,
+    CONSTRAINT chk_preguntas_fecha CHECK (
+        Fecha >= DATE '1995-01-01' AND Fecha <= CURRENT_DATE
+    ),
+    CONSTRAINT chk_preguntas_respuesta_completa CHECK (
+        (Fecha_Respuesta IS NULL AND Hora_Respuesta IS NULL)
+        OR (Fecha_Respuesta IS NOT NULL AND Hora_Respuesta IS NOT NULL
+            AND Texto_Respuesta IS NOT NULL AND Texto_Respuesta <> '')
+    ),
+    CONSTRAINT chk_preguntas_respuesta_fecha CHECK (
+        Fecha_Respuesta <= CURRENT_DATE
+        AND Fecha_Respuesta + Hora_Respuesta >= Fecha + Hora
+    )
+);
+
+-- Regla 4 y 10
+CREATE TABLE RESEÑAS (
+    ID_Reseñas   INTEGER PRIMARY KEY,
+    Fecha        DATE,
+    Puntuacion   INTEGER,
+    Comentario   VARCHAR(50),
+    Hora         TIME,
+    CONSTRAINT chk_reseñas_fecha CHECK (
+        Fecha >= DATE '1995-01-01' AND Fecha <= CURRENT_DATE
+    )
+);
+
+-- Regla 4 y 10
+CREATE TABLE FAVORITOS (
+    ID_Favoritos      INTEGER PRIMARY KEY,
+    Fecha_Agregado    DATE,
+    CONSTRAINT chk_favoritos_fecha CHECK (
+        Fecha_Agregado >= DATE '1995-01-01' AND Fecha_Agregado <= CURRENT_DATE
+    )
+);
+
+-- Regla 3 (Costo_envio >= 0), Regla 4 (Fecha_salida), Regla 7 y Regla 10
+-- (ETA es una excepción: puede ser fecha futura)
+CREATE TABLE DESPACHO (
+    Numero_seguimiento   INTEGER PRIMARY KEY,
+    Fecha_salida         DATE,
+    ETA                  DATE,
+    Costo_envio          DECIMAL(10,2),
+    Empresa_transporte   VARCHAR(20),
+    CONSTRAINT chk_despacho_fecha_salida CHECK (
+        Fecha_salida >= DATE '1995-01-01' AND Fecha_salida <= CURRENT_DATE
+    ),
+    CONSTRAINT chk_despacho_eta_min CHECK (ETA >= DATE '1995-01-01'),
+    CONSTRAINT chk_despacho_fechas CHECK (Fecha_salida < ETA),
+    CONSTRAINT chk_despacho_costo CHECK (Costo_envio >= 0)
+);
+
+
+-- ============================================================================
+-- BLOQUE 3: USUARIOS Y SUS DATOS DE CONTACTO
+-- ============================================================================
+
+-- Regla 5 (nacimiento >= 1940 y no futura) y Regla 4/10 (inicio actividades)
+CREATE TABLE USUARIO (
+    RUT                          VARCHAR(12) PRIMARY KEY,
+    Nombres                      VARCHAR(30) NOT NULL,
+    Apellidos                    VARCHAR(30) NOT NULL,
+    Contraseña                   VARCHAR(9) NOT NULL,
+    Fecha_Nacimiento             DATE,
+    Fecha_Inicio_Actividades     DATE,
+    Firma_Digital_Vigente        BOOLEAN DEFAULT FALSE,
+    Nro_Cuenta_Bancaria          INTEGER,
+    CONSTRAINT chk_usuario_fecha_nacimiento CHECK (
+        Fecha_Nacimiento >= DATE '1940-01-01' AND Fecha_Nacimiento <= CURRENT_DATE
+    ),
+    CONSTRAINT chk_usuario_fecha_inicio_act CHECK (
+        Fecha_Inicio_Actividades >= DATE '1995-01-01'
+        AND Fecha_Inicio_Actividades <= CURRENT_DATE
+    )
+);
+
+CREATE TABLE CLIENTE (
+    ID_Usuario   VARCHAR(12) PRIMARY KEY,
+    CONSTRAINT fk_cliente_usuario FOREIGN KEY (ID_Usuario)
+        REFERENCES USUARIO (RUT)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+CREATE TABLE EMPRENDEDOR (
+    ID_Usuario   VARCHAR(12) PRIMARY KEY,
+    CONSTRAINT fk_emprendedor_usuario FOREIGN KEY (ID_Usuario)
+        REFERENCES USUARIO (RUT)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+-- Regla 8: el número debe tener al menos 8 dígitos (sin el código de país)
+CREATE TABLE TELEFONO (
+    Numero        INTEGER PRIMARY KEY,
+    Codigo_Pais   VARCHAR(3),
+    USUARIO_ID    VARCHAR(12) NOT NULL,
+    CONSTRAINT fk_telefono_usuario FOREIGN KEY (USUARIO_ID)
+        REFERENCES USUARIO (RUT)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT chk_telefono_digitos CHECK (
+        LENGTH(CAST(Numero AS VARCHAR)) >= 8
+    )
+);
+
+CREATE TABLE CORREO (
+    Email        VARCHAR(50) PRIMARY KEY,
+    USUARIO_ID   VARCHAR(12) NOT NULL,
+    CONSTRAINT fk_correo_usuario FOREIGN KEY (USUARIO_ID)
+        REFERENCES USUARIO (RUT)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+CREATE TABLE DIRECCION (
+    C_postal      INTEGER PRIMARY KEY,
+    Numero        INTEGER,
+    Calle         VARCHAR(30),
+    COMUNA_ID     INTEGER NOT NULL,
+    DESPACHO_ID   INTEGER,
+    USUARIO_ID    VARCHAR(12) NOT NULL,
+    CONSTRAINT fk_direccion_comuna FOREIGN KEY (COMUNA_ID)
+        REFERENCES COMUNA (ID_Comuna)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_direccion_despacho FOREIGN KEY (DESPACHO_ID)
+        REFERENCES DESPACHO (Numero_seguimiento)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_direccion_usuario FOREIGN KEY (USUARIO_ID)
+        REFERENCES USUARIO (RUT)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+CREATE TABLE EMPRESA (
+    RUT_Empresa    VARCHAR(12) PRIMARY KEY,
+    Razon_Social   VARCHAR(80) NOT NULL,
+    Giro           VARCHAR(30),
+    Sitio_Web      VARCHAR(30),
+    TELEFONO_ID    INTEGER,
+    DIRECCION_ID   INTEGER,
+    CONSTRAINT fk_empresa_telefono FOREIGN KEY (TELEFONO_ID)
+        REFERENCES TELEFONO (Numero)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_empresa_direccion FOREIGN KEY (DIRECCION_ID)
+        REFERENCES DIRECCION (C_postal)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+
+-- ============================================================================
+-- BLOQUE 4: CATÁLOGO DE PRODUCTOS Y SERVICIOS
+-- ============================================================================
+
+-- Regla 3: Tarifa_Base no puede ser negativa
+CREATE TABLE SERVICIO (
+    Codigo_Item          INTEGER PRIMARY KEY,
+    Nombre               VARCHAR(30) NOT NULL,
+    Tarifa_Base          DECIMAL(10,2),
+    Modalidad            VARCHAR(20),
+    Restriccion_Edad     INTEGER,
+    Duracion_Estimada    INTERVAL,
+    CATEGORIA_ID         INTEGER NOT NULL,
+    CONSTRAINT fk_servicio_categoria FOREIGN KEY (CATEGORIA_ID)
+        REFERENCES CATEGORIA (ID_CATEGORIA)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT chk_servicio_tarifa CHECK (Tarifa_Base >= 0)
+);
+
+-- Regla 1 (Cantidad_disponible >= 0) y Regla 3 (Precio_base >= 0)
+CREATE TABLE PRODUCTO (
+    Codigo_item            INTEGER PRIMARY KEY,
+    Nombre                 VARCHAR(30) NOT NULL,
+    Estado_uso             BOOLEAN DEFAULT TRUE,
+    Precio_base            DECIMAL(10,2),
+    SKU                    VARCHAR(40),
+    Especificaciones       JSON,
+    Cantidad_disponible    INTEGER,
+    INVENTARIO_ID          INTEGER,
+    CATEGORIA_ID           INTEGER NOT NULL,
+    CONSTRAINT fk_producto_inventario FOREIGN KEY (INVENTARIO_ID)
+        REFERENCES INVENTARIO (Codigo_Lote)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_producto_categoria FOREIGN KEY (CATEGORIA_ID)
+        REFERENCES CATEGORIA (ID_CATEGORIA)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT chk_producto_precio CHECK (Precio_base >= 0),
+    CONSTRAINT chk_producto_cantidad CHECK (Cantidad_disponible >= 0)
+);
+
+
+-- ============================================================================
+-- BLOQUE 5: COMPRAS, DETALLE TRIBUTARIO Y DESPACHOS
+-- ============================================================================
+
+-- Regla 2 (Total_Pago >= Monto_Neto), Regla 3 (montos >= 0)
+-- y Regla 6 (IVA = 19% del neto, Total = Neto + IVA)
+-- NOTA: ahora tiene su propia PK sustituta (ID_TRIBUTARIO) en vez de usar
+-- Monto_Neto como llave, lo que corrige el problema de diseño de la versión
+-- anterior (evita que dos compras con el mismo monto neto queden obligadas
+-- a compartir la misma fila de detalle tributario).
+CREATE TABLE DETALLE_TRIBUTARIO (
+    ID_TRIBUTARIO   INTEGER PRIMARY KEY,
+    Total_Pago      INTEGER,
+    IVA             INTEGER,
+    Monto_Neto      INTEGER,
+    CONSTRAINT chk_detalle_precios_no_neg CHECK (
+        Monto_Neto >= 0 AND Total_Pago >= 0 AND IVA >= 0
+    ),
+    CONSTRAINT chk_detalle_total_vs_neto CHECK (Total_Pago >= Monto_Neto),
+    CONSTRAINT chk_detalle_iva CHECK (
+        IVA = ROUND(Monto_Neto * 0.19::numeric)
+    ),
+    CONSTRAINT chk_detalle_bruto CHECK (Total_Pago = Monto_Neto + IVA)
+);
+
+-- Regla 4/10 (Fecha entre 1995 y hoy)
+-- TRIBUTARIO_ID lleva UNIQUE para preservar la relación 1:1 con
+-- DETALLE_TRIBUTARIO (cada compra tiene un único detalle tributario, y
+-- viceversa) -- el mismo patron que ya usan con Compra_ID en DEVOLUCION.
+CREATE TABLE COMPRA (
+    ID_COMPRA       INTEGER PRIMARY KEY,
+    Fecha           DATE,
+    TRIBUTARIO_ID   INTEGER NOT NULL UNIQUE,
+    DESPACHO_ID     INTEGER,
+    MEDIO_PAGO_ID   INTEGER NOT NULL,
+    Cliente_ID      VARCHAR(12) NOT NULL,
+    CONSTRAINT fk_compra_tributario FOREIGN KEY (TRIBUTARIO_ID)
+        REFERENCES DETALLE_TRIBUTARIO (ID_TRIBUTARIO)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_compra_despacho FOREIGN KEY (DESPACHO_ID)
+        REFERENCES DESPACHO (Numero_seguimiento)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_compra_medio_pago FOREIGN KEY (MEDIO_PAGO_ID)
+        REFERENCES MEDIO_PAGO (ID_MedioPago)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_compra_cliente FOREIGN KEY (Cliente_ID)
+        REFERENCES CLIENTE (ID_Usuario)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT chk_compra_fecha CHECK (
+        Fecha >= DATE '1995-01-01' AND Fecha <= CURRENT_DATE
+    )
+);
+
+-- Relación TIENE (DESPACHO - ESTADO_DESPACHO), regla 4/10
+CREATE TABLE TIENE (
+    ESTADO_DESPACHO_ID   VARCHAR(20) NOT NULL,
+    DESPACHO_ID          INTEGER NOT NULL,
+    Fecha                DATE,
+    Hora                 time,
+    CONSTRAINT pk_tiene PRIMARY KEY (ESTADO_DESPACHO_ID, DESPACHO_ID),
+    CONSTRAINT fk_tiene_estado FOREIGN KEY (ESTADO_DESPACHO_ID)
+        REFERENCES ESTADO_DESPACHO (Nombre_estado)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_tiene_despacho FOREIGN KEY (DESPACHO_ID)
+        REFERENCES DESPACHO (Numero_seguimiento)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT chk_tiene_fecha CHECK (
+        Fecha >= DATE '1995-01-01' AND Fecha <= CURRENT_DATE
+    )
+);
+
+-- Regla 3: Precios no puede ser negativo
+CREATE TABLE TIENE_PRODUCTO (
+    PRODUCTO_ID   INTEGER NOT NULL,
+    COMPRA_ID     INTEGER NOT NULL,
+    Precios       DECIMAL(10,2),
+    CONSTRAINT pk_tiene_producto PRIMARY KEY (PRODUCTO_ID, COMPRA_ID),
+    CONSTRAINT fk_tiene_producto_producto FOREIGN KEY (PRODUCTO_ID)
+        REFERENCES PRODUCTO (Codigo_item)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_tiene_producto_compra FOREIGN KEY (COMPRA_ID)
+        REFERENCES COMPRA (ID_COMPRA)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT chk_tiene_producto_precio CHECK (Precios >= 0)
+);
+
+-- Regla 3: Precios no puede ser negativo
+CREATE TABLE TIENE_SERVICIO (
+    SERVICIO_ID   INTEGER NOT NULL,
+    COMPRA_ID     INTEGER NOT NULL,
+    Precios       INTEGER,
+    CONSTRAINT pk_tiene_servicio PRIMARY KEY (SERVICIO_ID, COMPRA_ID),
+    CONSTRAINT fk_tiene_servicio_servicio FOREIGN KEY (SERVICIO_ID)
+        REFERENCES SERVICIO (Codigo_Item)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_tiene_servicio_compra FOREIGN KEY (COMPRA_ID)
+        REFERENCES COMPRA (ID_COMPRA)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT chk_tiene_servicio_precio CHECK (Precios >= 0)
+);
+
+-- FUK: Compra_ID es FK + UNIQUE (una devolución por compra). Regla 4/10.
+CREATE TABLE DEVOLUCION (
+    ID_Devolucion     INTEGER PRIMARY KEY,
+    Motivo            VARCHAR(50),
+    Fecha_Solicitud   DATE,
+    Cliente_ID        VARCHAR(12) NOT NULL,
+    Compra_ID         INTEGER NOT NULL UNIQUE,
+    CONSTRAINT fk_devolucion_cliente FOREIGN KEY (Cliente_ID)
+        REFERENCES CLIENTE (ID_Usuario)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_devolucion_compra FOREIGN KEY (Compra_ID)
+        REFERENCES COMPRA (ID_COMPRA)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT chk_devolucion_fecha CHECK (
+        Fecha_Solicitud >= DATE '1995-01-01' AND Fecha_Solicitud <= CURRENT_DATE
+    )
+);
+
+
+-- ============================================================================
+-- BLOQUE 6: RELACIONES EMPRENDEDOR <-> EMPRESA / BANCO
+-- ============================================================================
+
+CREATE TABLE REPRESENTA (
+    EMPRENDEDOR_ID   VARCHAR(12) NOT NULL,
+    EMPRESA_ID       VARCHAR(12) NOT NULL,
+    CONSTRAINT pk_representa PRIMARY KEY (EMPRENDEDOR_ID, EMPRESA_ID),
+    CONSTRAINT fk_representa_emprendedor FOREIGN KEY (EMPRENDEDOR_ID)
+        REFERENCES EMPRENDEDOR (ID_Usuario)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_representa_empresa FOREIGN KEY (EMPRESA_ID)
+        REFERENCES EMPRESA (RUT_Empresa)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+CREATE TABLE REGISTRA (
+    EMPRENDEDOR_ID   VARCHAR(12) NOT NULL,
+    BANCO_ID         INTEGER NOT NULL,
+    CONSTRAINT pk_registra PRIMARY KEY (EMPRENDEDOR_ID, BANCO_ID),
+    CONSTRAINT fk_registra_emprendedor FOREIGN KEY (EMPRENDEDOR_ID)
+        REFERENCES EMPRENDEDOR (ID_Usuario)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_registra_banco FOREIGN KEY (BANCO_ID)
+        REFERENCES BANCO (ID_Banco)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+
+-- ============================================================================
+-- BLOQUE 7: PUBLICACIÓN Y APLICACIÓN DE OFERTAS
+-- ============================================================================
+
+CREATE TABLE PUBLICA_SERVICIO (
+    EMPRENDEDOR_ID   VARCHAR(12) NOT NULL,
+    SERVICIO_ID      INTEGER NOT NULL,
+    CONSTRAINT pk_publica_servicio PRIMARY KEY (EMPRENDEDOR_ID, SERVICIO_ID),
+    CONSTRAINT fk_publica_servicio_emprendedor FOREIGN KEY (EMPRENDEDOR_ID)
+        REFERENCES EMPRENDEDOR (ID_Usuario)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_publica_servicio_servicio FOREIGN KEY (SERVICIO_ID)
+        REFERENCES SERVICIO (Codigo_Item)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+CREATE TABLE PUBLICA_PRODUCTO (
+    EMPRENDEDOR_ID   VARCHAR(12) NOT NULL,
+    PRODUCTO_ID      INTEGER NOT NULL,
+    CONSTRAINT pk_publica_producto PRIMARY KEY (EMPRENDEDOR_ID, PRODUCTO_ID),
+    CONSTRAINT fk_publica_producto_emprendedor FOREIGN KEY (EMPRENDEDOR_ID)
+        REFERENCES EMPRENDEDOR (ID_Usuario)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_publica_producto_producto FOREIGN KEY (PRODUCTO_ID)
+        REFERENCES PRODUCTO (Codigo_item)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+CREATE TABLE APLICA_PRODUCTO (
+    EMPRENDEDOR_ID   VARCHAR(12) NOT NULL,
+    PRODUCTO_ID      INTEGER NOT NULL,
+    OFERTA_ID        INTEGER NOT NULL,
+    CONSTRAINT pk_aplica_producto PRIMARY KEY (EMPRENDEDOR_ID, PRODUCTO_ID),
+    CONSTRAINT fk_aplica_producto_emprendedor FOREIGN KEY (EMPRENDEDOR_ID)
+        REFERENCES EMPRENDEDOR (ID_Usuario)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_aplica_producto_producto FOREIGN KEY (PRODUCTO_ID)
+        REFERENCES PRODUCTO (Codigo_item)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_aplica_producto_oferta FOREIGN KEY (OFERTA_ID)
+        REFERENCES OFERTA (ID_Oferta)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+CREATE TABLE APLICA_SERVICIO (
+    EMPRENDEDOR_ID   VARCHAR(12) NOT NULL,
+    SERVICIO_ID      INTEGER NOT NULL,
+    OFERTA_ID        INTEGER NOT NULL,
+    CONSTRAINT pk_aplica_servicio PRIMARY KEY (EMPRENDEDOR_ID, SERVICIO_ID),
+    CONSTRAINT fk_aplica_servicio_emprendedor FOREIGN KEY (EMPRENDEDOR_ID)
+        REFERENCES EMPRENDEDOR (ID_Usuario)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_aplica_servicio_servicio FOREIGN KEY (SERVICIO_ID)
+        REFERENCES SERVICIO (Codigo_Item)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_aplica_servicio_oferta FOREIGN KEY (OFERTA_ID)
+        REFERENCES OFERTA (ID_Oferta)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+
+-- ============================================================================
+-- BLOQUE 8: COTIZACIONES Y CHAT
+-- ============================================================================
+
+CREATE TABLE COTIZA (
+    EMPRENDEDOR_ID   VARCHAR(12) NOT NULL,
+    CLIENTE_ID       VARCHAR(12) NOT NULL,
+    COTIZACION_ID    INTEGER NOT NULL,
+    CONSTRAINT pk_cotiza PRIMARY KEY (EMPRENDEDOR_ID, CLIENTE_ID),
+    CONSTRAINT fk_cotiza_emprendedor FOREIGN KEY (EMPRENDEDOR_ID)
+        REFERENCES EMPRENDEDOR (ID_Usuario)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_cotiza_cliente FOREIGN KEY (CLIENTE_ID)
+        REFERENCES CLIENTE (ID_Usuario)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_cotiza_cotizacion FOREIGN KEY (COTIZACION_ID)
+        REFERENCES COTIZACION (Num_cotizacion)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+CREATE TABLE COTIZA_SERVICIO (
+    SERVICIO_ID     INTEGER NOT NULL,
+    COTIZACION_ID   INTEGER NOT NULL,
+    CONSTRAINT pk_cotiza_servicio PRIMARY KEY (SERVICIO_ID, COTIZACION_ID),
+    CONSTRAINT fk_cotiza_servicio_servicio FOREIGN KEY (SERVICIO_ID)
+        REFERENCES SERVICIO (Codigo_Item)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_cotiza_servicio_cotizacion FOREIGN KEY (COTIZACION_ID)
+        REFERENCES COTIZACION (Num_cotizacion)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+CREATE TABLE CHATEA (
+    EMPRENDEDOR_ID   VARCHAR(12) NOT NULL,
+    CLIENTE_ID       VARCHAR(12) NOT NULL,
+    MENSAJERIA_ID    INTEGER NOT NULL,
+    CONSTRAINT pk_chatea PRIMARY KEY (EMPRENDEDOR_ID, CLIENTE_ID),
+    CONSTRAINT fk_chatea_emprendedor FOREIGN KEY (EMPRENDEDOR_ID)
+        REFERENCES EMPRENDEDOR (ID_Usuario)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_chatea_cliente FOREIGN KEY (CLIENTE_ID)
+        REFERENCES CLIENTE (ID_Usuario)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_chatea_mensajeria FOREIGN KEY (MENSAJERIA_ID)
+        REFERENCES MENSAJERIA (ID_Mensaje)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+
+-- ============================================================================
+-- BLOQUE 9: CONSULTAS (PREGUNTAS SOBRE PRODUCTOS/SERVICIOS)
+-- ============================================================================
+
+CREATE TABLE CONSULTA_PRODUCTO (
+    CLIENTE_ID     VARCHAR(12) NOT NULL,
+    PRODUCTO_ID    INTEGER NOT NULL,
+    PREGUNTAS_ID   INTEGER NOT NULL,
+    CONSTRAINT pk_consulta_producto PRIMARY KEY (CLIENTE_ID, PRODUCTO_ID),
+    CONSTRAINT fk_consulta_producto_cliente FOREIGN KEY (CLIENTE_ID)
+        REFERENCES CLIENTE (ID_Usuario)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_consulta_producto_producto FOREIGN KEY (PRODUCTO_ID)
+        REFERENCES PRODUCTO (Codigo_item)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_consulta_producto_preguntas FOREIGN KEY (PREGUNTAS_ID)
+        REFERENCES PREGUNTAS (ID_Preguntas)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+CREATE TABLE CONSULTA_SERVICIO (
+    CLIENTE_ID     VARCHAR(12) NOT NULL,
+    SERVICIO_ID    INTEGER NOT NULL,
+    PREGUNTAS_ID   INTEGER NOT NULL,
+    CONSTRAINT pk_consulta_servicio PRIMARY KEY (CLIENTE_ID, SERVICIO_ID),
+    CONSTRAINT fk_consulta_servicio_cliente FOREIGN KEY (CLIENTE_ID)
+        REFERENCES CLIENTE (ID_Usuario)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_consulta_servicio_servicio FOREIGN KEY (SERVICIO_ID)
+        REFERENCES SERVICIO (Codigo_Item)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_consulta_servicio_preguntas FOREIGN KEY (PREGUNTAS_ID)
+        REFERENCES PREGUNTAS (ID_Preguntas)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+
+-- ============================================================================
+-- BLOQUE 10: RESEÑAS/CALIFICACIONES
+-- ============================================================================
+
+CREATE TABLE CALIFICA_PRODUCTO (
+    CLIENTE_ID    VARCHAR(12) NOT NULL,
+    PRODUCTO_ID   INTEGER NOT NULL,
+    RESEÑAS_ID    INTEGER NOT NULL,
+    CONSTRAINT pk_califica_producto PRIMARY KEY (CLIENTE_ID, PRODUCTO_ID),
+    CONSTRAINT fk_califica_producto_cliente FOREIGN KEY (CLIENTE_ID)
+        REFERENCES CLIENTE (ID_Usuario)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_califica_producto_producto FOREIGN KEY (PRODUCTO_ID)
+        REFERENCES PRODUCTO (Codigo_item)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_califica_producto_reseñas FOREIGN KEY (RESEÑAS_ID)
+        REFERENCES RESEÑAS (ID_Reseñas)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+CREATE TABLE CALIFICA_SERVICIO (
+    CLIENTE_ID    VARCHAR(12) NOT NULL,
+    SERVICIO_ID   INTEGER NOT NULL,
+    RESEÑAS_ID    INTEGER NOT NULL,
+    CONSTRAINT pk_califica_servicio PRIMARY KEY (CLIENTE_ID, SERVICIO_ID),
+    CONSTRAINT fk_califica_servicio_cliente FOREIGN KEY (CLIENTE_ID)
+        REFERENCES CLIENTE (ID_Usuario)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_califica_servicio_servicio FOREIGN KEY (SERVICIO_ID)
+        REFERENCES SERVICIO (Codigo_Item)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_califica_servicio_reseñas FOREIGN KEY (RESEÑAS_ID)
+        REFERENCES RESEÑAS (ID_Reseñas)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+
+-- ============================================================================
+-- BLOQUE 11: FAVORITOS
+-- ============================================================================
+
+CREATE TABLE MARCA_PRODUCTO (
+    CLIENTE_ID     VARCHAR(12) NOT NULL,
+    PRODUCTO_ID    INTEGER NOT NULL,
+    FAVORITOS_ID   INTEGER NOT NULL,
+    CONSTRAINT pk_marca_producto PRIMARY KEY (CLIENTE_ID, PRODUCTO_ID),
+    CONSTRAINT fk_marca_producto_cliente FOREIGN KEY (CLIENTE_ID)
+        REFERENCES CLIENTE (ID_Usuario)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_marca_producto_producto FOREIGN KEY (PRODUCTO_ID)
+        REFERENCES PRODUCTO (Codigo_item)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_marca_producto_favoritos FOREIGN KEY (FAVORITOS_ID)
+        REFERENCES FAVORITOS (ID_Favoritos)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+CREATE TABLE MARCA_SERVICIO (
+    CLIENTE_ID     VARCHAR(12) NOT NULL,
+    SERVICIO_ID    INTEGER NOT NULL,
+    FAVORITOS_ID   INTEGER NOT NULL,
+    CONSTRAINT pk_marca_servicio PRIMARY KEY (CLIENTE_ID, SERVICIO_ID),
+    CONSTRAINT fk_marca_servicio_cliente FOREIGN KEY (CLIENTE_ID)
+        REFERENCES CLIENTE (ID_Usuario)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_marca_servicio_servicio FOREIGN KEY (SERVICIO_ID)
+        REFERENCES SERVICIO (Codigo_Item)
+        ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT fk_marca_servicio_favoritos FOREIGN KEY (FAVORITOS_ID)
+        REFERENCES FAVORITOS (ID_Favoritos)
+        ON DELETE NO ACTION ON UPDATE CASCADE
+);
+
+-- ============================================================================
+-- TABLAS AUXILIARES DE TRIGGERS (bitácoras y ocultamiento)
+-- ============================================================================
+
+CREATE TABLE NOTA_COMPRA (
+    ID_Nota         SERIAL PRIMARY KEY,
+    COMPRA_ID       INTEGER NOT NULL,
+    Tipo            VARCHAR(20) NOT NULL,
+    Descripcion     VARCHAR(150) NOT NULL,
+    Fecha_registro  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP);
+
+CREATE TABLE ITEM_OCULTO (
+    Tipo_item          CHAR(1) NOT NULL CHECK (Tipo_item IN ('P', 'S')),
+    Codigo_item        INTEGER NOT NULL,
+    Motivo             VARCHAR(20) NOT NULL,
+    Fecha_ocultamiento DATE NOT NULL DEFAULT CURRENT_DATE,
+    PRIMARY KEY (Tipo_item, Codigo_item, Motivo));
+
+CREATE TABLE ALERTA_INVENTARIO (
+    ID_Alerta     SERIAL PRIMARY KEY,
+    PRODUCTO_ID   INTEGER NOT NULL,
+    Nombre        VARCHAR(30),
+    Stock         INTEGER NOT NULL,
+    Fecha_alerta  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP);
+
+CREATE TABLE AUDITORIA_PRODUCTO (
+    ID_Auditoria         SERIAL PRIMARY KEY,
+    Operacion            CHAR(1) NOT NULL,
+    Fecha_upd            TIMESTAMP NOT NULL,
+    Usuario              TEXT NOT NULL,
+    Codigo_item          INTEGER NOT NULL,
+    Nombre               VARCHAR(30),
+    Precio_base          DECIMAL(10,2),
+    Cantidad_disponible  INTEGER,
+    Precio_anterior      DECIMAL(10,2),
+    Stock_anterior       INTEGER);
+
+CREATE TABLE CAMBIOS_COMPRA (
+    ID_Cambio          SERIAL PRIMARY KEY,
+    Fecha              TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    Nombre_disparador  TEXT,
+    Tipo_disparador    TEXT,
+    Nivel_disparador   TEXT,
+    Comando            TEXT,
+    Usuario            TEXT);
+
+CREATE TABLE AUDITORIA_USUARIO (
+    ID_Auditoria  SERIAL PRIMARY KEY,
+    RUT           VARCHAR(12) NOT NULL,
+    Campo         TEXT NOT NULL,
+    Fecha_upd     TIMESTAMP NOT NULL,
+    Usuario       TEXT NOT NULL);
+
+CREATE TABLE AUDITORIA_COMPRA (
+    ID_Auditoria    SERIAL PRIMARY KEY,
+    ID_COMPRA       INTEGER NOT NULL,
+    Operacion       CHAR(1) NOT NULL,
+    Campo           TEXT,
+    Valor_anterior  TEXT,
+    Valor_nuevo     TEXT,
+    Fecha_upd       TIMESTAMP NOT NULL,
+    Usuario         TEXT NOT NULL);

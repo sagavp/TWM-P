@@ -1,0 +1,11 @@
+@Enbu.Api_HostAddress = http://localhost:5240
+
+GET {{Enbu.Api_HostAddress}}/openapi/v1.json
+Accept: application/json
+
+###
+
+GET {{Enbu.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
