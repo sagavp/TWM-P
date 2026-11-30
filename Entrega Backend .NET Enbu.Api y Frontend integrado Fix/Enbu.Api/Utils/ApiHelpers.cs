@@ -338,7 +338,7 @@ public static class JwtHelper
         try
         {
             var secret = Encoding.UTF8.GetBytes(AppSettings.GetJwtSecret());
-            var handler = new JwtSecurityTokenHandler();
+            var handler = new JwtSecurityTokenHandler { MapInboundClaims = false };
             var principal = handler.ValidateToken(token, new TokenValidationParameters
             {
                 ValidateIssuer = false,
@@ -354,9 +354,9 @@ public static class JwtHelper
                 return null;
             var nombre = principal.FindFirst("nombre")?.Value ?? "Cliente";
             var admin = principal.FindFirst("admin")?.Value == "true";
-            var rawRoles = principal.FindFirst("roles")?.Value ?? "";
-            var roles = rawRoles
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            var roles = principal.FindAll("roles")
+                .Concat(principal.FindAll(ClaimTypes.Role))
+                .SelectMany(c => c.Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             if (admin && !roles.Any(r => r.Equals("administrador", StringComparison.OrdinalIgnoreCase)))
