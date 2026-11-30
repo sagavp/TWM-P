@@ -1,4 +1,4 @@
-import { useContext, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -62,7 +62,17 @@ export default function Sales() {
   const [localOrders, setLocalOrders] = useState(() =>
     orders.map((order) => ({ ...order, estadoTransaccion: transaccionDe(order.estado) })),
   );
-  const source = shop
+  const [remoteSales, setRemoteSales] = useState([]);
+
+  useEffect(() => {
+    api('/api/compras/ventas')
+      .then((rows) => {
+        if (Array.isArray(rows) && rows.length) setRemoteSales(rows);
+      })
+      .catch(() => {});
+  }, []);
+
+  const baseSource = shop
     ? [
         ...shop.sales,
         ...shop.purchases
@@ -70,6 +80,12 @@ export default function Sales() {
           .map((order) => ({ ...order, comprador: 'Cliente' })),
       ]
     : localOrders;
+  const source = useMemo(() => {
+    if (!remoteSales.length) return baseSource;
+    const seen = new Set(remoteSales.map((item) => String(item.numero)));
+    return [...remoteSales, ...baseSource.filter((item) => !seen.has(String(item.numero)))];
+  }, [remoteSales, baseSource]);
+  const remoteNums = useMemo(() => new Set(remoteSales.map((item) => String(item.numero))), [remoteSales]);
 
   const visible = useMemo(() => {
     const text = orderQuery.trim().toLowerCase();
@@ -99,10 +115,19 @@ export default function Sales() {
     if (order.estado === 'Entregado' || order.estado === 'Cancelada') return;
     const nextState = order.estado === 'Recibido' ? 'En Preparación' : order.estado === 'En Preparación' ? 'Enviado' : 'Entregado';
     console.log({ tipo: 'estado', orden: order.numero, estado: order.estado });
-    api(`/api/compras/${encodeURIComponent(order.numero)}/estado`, {
-      method: 'PUT',
-      body: JSON.stringify({ estado: nextState }),
-    }).catch(() => {});
+    if (remoteNums.has(String(order.numero))) {
+      api(`/api/compras/${encodeURIComponent(order.numero)}/estado`, {
+        method: 'PUT',
+        body: JSON.stringify({ estado: nextState }),
+      }).catch((err) => notify.error(err?.message || 'No se pudo actualizar el estado'));
+      setRemoteSales((current) =>
+        current.map((item) =>
+          String(item.numero) === String(order.numero)
+            ? { ...item, estado: nextState, estadoTransaccion: transaccionDe(nextState) }
+            : item,
+        ),
+      );
+    }
     if (shop) shop.advanceSale(order.numero);
     else {
       setLocalOrders((current) =>
@@ -129,10 +154,17 @@ export default function Sales() {
       ],
     };
     console.log({ tipo: 'seguimiento', orden: order.numero, envio: seguimiento.numero, courier: seguimiento.courier });
-    api(`/api/compras/${encodeURIComponent(order.numero)}/estado`, {
-      method: 'PUT',
-      body: JSON.stringify({ estado: order.estado, courier: seguimiento.courier }),
-    }).catch(() => {});
+    if (remoteNums.has(String(order.numero))) {
+      api(`/api/compras/${encodeURIComponent(order.numero)}/estado`, {
+        method: 'PUT',
+        body: JSON.stringify({ estado: order.estado, courier: seguimiento.courier }),
+      }).catch((err) => notify.error(err?.message || 'No se pudo guardar el seguimiento'));
+      setRemoteSales((current) =>
+        current.map((item) =>
+          String(item.numero) === String(order.numero) ? { ...item, seguimiento } : item,
+        ),
+      );
+    }
     shop?.updateTracking(order.numero, seguimiento);
     setEventText('');
     notify.success('Seguimiento de envío guardado con éxito');

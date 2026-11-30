@@ -103,8 +103,8 @@ function ListingForm({ listing, onClose, onSave }) {
     console.log(payload);
     setSubmitted(true);
     const offerIncomplete = payload.precioOferta !== '' && (!payload.ofertaInicio || !payload.ofertaFin);
-    const invalidPrice = !Number.isFinite(precioBase) || precioBase < 0;
-    const invalidStock = product && (!Number.isInteger(stock) || stock < 0);
+    const invalidPrice = form.precioBase.trim() === '' || !Number.isFinite(precioBase) || precioBase < 0;
+    const invalidStock = product && (form.stock.trim() === '' || !Number.isInteger(stock) || stock < 0);
     const invalidOffer = payload.precioOferta !== '' && (!Number.isFinite(precioOferta) || precioOferta < 0);
     const invalid =
       !payload.nombre ||
@@ -167,8 +167,9 @@ function ListingForm({ listing, onClose, onSave }) {
       <TextField
         label="Precio Base"
         value={form.precioBase}
-        onChange={(event) => setField('precioBase', event.target.value)}
-        error={missing(form.precioBase)}
+        onChange={(event) => setField('precioBase', event.target.value.replace(/\D/g, ''))}
+        inputProps={{ inputMode: 'numeric' }}
+        error={submitted && (form.precioBase.trim() === '' || !Number.isFinite(Number(form.precioBase)))}
         helperText={missing(form.precioBase) ? 'Ingresa el precio base' : undefined}
         fullWidth
       />
@@ -217,7 +218,8 @@ function ListingForm({ listing, onClose, onSave }) {
           <TextField
             label="Stock"
             value={form.stock}
-            onChange={(event) => setField('stock', event.target.value)}
+            onChange={(event) => setField('stock', event.target.value.replace(/\D/g, ''))}
+            inputProps={{ inputMode: 'numeric' }}
             error={missing(form.stock)}
             helperText={missing(form.stock) ? 'Ingresa el stock' : undefined}
             fullWidth
@@ -247,7 +249,8 @@ function ListingForm({ listing, onClose, onSave }) {
       <TextField
         label="Precio Oferta"
         value={form.precioOferta}
-        onChange={(event) => setField('precioOferta', event.target.value)}
+        onChange={(event) => setField('precioOferta', event.target.value.replace(/\D/g, ''))}
+        inputProps={{ inputMode: 'numeric' }}
         fullWidth
       />
       <TextField

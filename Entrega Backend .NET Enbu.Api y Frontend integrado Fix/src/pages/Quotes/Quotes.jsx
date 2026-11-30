@@ -82,16 +82,30 @@ export default function Quotes() {
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   useEffect(() => {
+    const normalizeEstado = (raw) =>
+      String(raw || '').toLowerCase().startsWith('aceptada') ? 'Aceptada Por El Cliente' : raw || 'Solicitada';
+
     api('/api/cotizaciones')
       .then((rows) => {
         if (!Array.isArray(rows) || !rows.length) return;
         setQuotes((current) => {
-          const seen = new Set(current.map((item) => item.id));
-          const merged = [
-            ...current,
-            ...rows.filter((item) => !seen.has(item.id) && !shouldDeleteQuote(item.fecha, today)),
-          ];
-          return merged;
+          const normalized = rows
+            .map((item) => ({
+              ...item,
+              estado: normalizeEstado(item.estado),
+              items: Array.isArray(item.items) ? item.items : [],
+              descuento: Number(item.descuento) || 0,
+              solicitudDescuento: item.solicitudDescuento || '',
+              notas: item.notas || '',
+            }))
+            .filter((item) => !shouldDeleteQuote(item.fecha, today));
+          const byId = new Map(normalized.map((item) => [item.id, item]));
+          const merged = current.map((item) => {
+            const remote = byId.get(item.id);
+            return remote && remote.items.length > 0 ? remote : item;
+          });
+          const seen = new Set(merged.map((item) => item.id));
+          return [...merged, ...normalized.filter((item) => !seen.has(item.id))];
         });
       })
       .catch(() => {});
@@ -281,6 +295,7 @@ export default function Quotes() {
       solicitudDescuento: solicitudDescuento.trim(),
       notas: notas.trim(),
     };
+    const tempId = id;
     setQuotes((current) => {
       if (editingId) return current.map((quote) => (quote.id === editingId ? stored : quote));
       return [...current, stored];
@@ -288,7 +303,18 @@ export default function Quotes() {
     const req = editingId
       ? api(`/api/cotizaciones/${editingId}`, { method: 'PUT', body: JSON.stringify(payload) })
       : api('/api/cotizaciones', { method: 'POST', body: JSON.stringify(payload) });
-    req.catch(() => {});
+    req
+      .then((created) => {
+        if (!editingId && created?.id != null) {
+          setQuotes((current) => {
+            const cleaned = current.filter((quote) => quote.id !== created.id || quote.id === tempId);
+            return cleaned.map((quote) => (quote.id === tempId ? { ...quote, id: created.id } : quote));
+          });
+        }
+      })
+      .catch((err) => {
+        notify.error(err?.message || 'No se pudo guardar la cotización en el servidor');
+      });
     notify.success(editingId ? 'Cotización actualizada con éxito' : 'Cotización guardada con éxito');
     resetForm();
   }

@@ -16,6 +16,7 @@ public static class DatabaseSeeder
         await ExecuteAsync(conn, @"ALTER TABLE categoria ADD COLUMN IF NOT EXISTS categoria_padre_id INTEGER REFERENCES categoria(id_categoria) ON DELETE SET NULL");
         await ExecuteAsync(conn, @"ALTER TABLE empresa ALTER COLUMN sitio_web TYPE varchar(60)");
         await ExecuteAsync(conn, @"ALTER TABLE compra ADD COLUMN IF NOT EXISTS estado_compra VARCHAR(30)");
+        await ExecuteAsync(conn, @"ALTER TABLE cotizacion ADD COLUMN IF NOT EXISTS detalle_json TEXT");
         await ExecuteAsync(conn, @"
             DO $$
             BEGIN
@@ -209,6 +210,30 @@ public static class DatabaseSeeder
                 @"INSERT INTO publica_servicio (emprendedor_id, servicio_id)
                   VALUES ('15.234.567-4', 1), ('15.234.567-4', 2)
                   ON CONFLICT DO NOTHING");
+
+            // Semilla inicial de empresa para el emprendedor demo
+            await using (var chkRep = new NpgsqlCommand("SELECT 1 FROM representa WHERE emprendedor_id = '15.234.567-4' LIMIT 1", conn))
+            {
+                if (await chkRep.ExecuteScalarAsync() == null)
+                {
+                    await using var maxPostalCmd = new NpgsqlCommand("SELECT COALESCE(MAX(c_postal), 0) + 1 FROM direccion", conn);
+                    var empPostal = Convert.ToInt32(await maxPostalCmd.ExecuteScalarAsync());
+                    await ExecuteAsync(conn,
+                        @"INSERT INTO direccion (c_postal, numero, calle, comuna_id, usuario_id)
+                          VALUES (@p, 1234, 'Av Providencia', 1, '15.234.567-4')
+                          ON CONFLICT (c_postal) DO NOTHING",
+                        ("p", empPostal));
+                    await ExecuteAsync(conn,
+                        @"INSERT INTO empresa (rut_empresa, razon_social, giro, sitio_web, telefono_id, direccion_id)
+                          VALUES ('76.543.210-K', 'Taller Andino', 'Productos Servicios', 'https://tallerandino.cl', 933333333, @p)
+                          ON CONFLICT (rut_empresa) DO NOTHING",
+                        ("p", empPostal));
+                    await ExecuteAsync(conn,
+                        @"INSERT INTO representa (emprendedor_id, empresa_id)
+                          VALUES ('15.234.567-4', '76.543.210-K')
+                          ON CONFLICT DO NOTHING");
+                }
+            }
         }
     }
 

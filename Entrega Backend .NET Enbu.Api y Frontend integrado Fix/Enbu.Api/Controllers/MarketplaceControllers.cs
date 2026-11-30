@@ -279,7 +279,75 @@ public class EmpresasController : ControllerBase
             }
 
             if (rutEmp == null)
-                return NotFound(ApiResponse<object?>.Fail("No hay una empresa asociada a tu cuenta."));
+            {
+                await using var tx = await conn.BeginTransactionAsync();
+                await using (var insEmpRole = new NpgsqlCommand("INSERT INTO emprendedor (id_usuario) VALUES (@r) ON CONFLICT DO NOTHING", conn, tx))
+                {
+                    insEmpRole.Parameters.AddWithValue("r", user.Value.Rut);
+                    await insEmpRole.ExecuteNonQueryAsync();
+                }
+
+                int? telId = null;
+                await using (var telCmd = new NpgsqlCommand("SELECT numero FROM telefono WHERE usuario_id = @r LIMIT 1", conn, tx))
+                {
+                    telCmd.Parameters.AddWithValue("r", user.Value.Rut);
+                    var tObj = await telCmd.ExecuteScalarAsync();
+                    if (tObj != null && tObj != DBNull.Value) telId = Convert.ToInt32(tObj);
+                }
+                if (!telId.HasValue)
+                {
+                    await using var maxTelCmd = new NpgsqlCommand("SELECT GREATEST(COALESCE(MAX(numero), 900000000) + 1, 900000001) FROM telefono", conn, tx);
+                    telId = Convert.ToInt32(await maxTelCmd.ExecuteScalarAsync());
+                    await using var insTel = new NpgsqlCommand("INSERT INTO telefono (numero, codigo_pais, usuario_id) VALUES (@t, '+56', @r) ON CONFLICT DO NOTHING", conn, tx);
+                    insTel.Parameters.AddWithValue("t", telId.Value);
+                    insTel.Parameters.AddWithValue("r", user.Value.Rut);
+                    await insTel.ExecuteNonQueryAsync();
+                }
+
+                var comunaRef = await DbService.ResolveComunaIdAsync(conn, "Santiago", "Metropolitana");
+                var postal = await DbService.NextIdAsync(conn, "direccion", "c_postal", tx);
+                var cleanDir = string.IsNullOrWhiteSpace(dirRaw) ? "Av Providencia" : (dirRaw.Length > 30 ? dirRaw[..30] : dirRaw);
+                await using (var insDir = new NpgsqlCommand("INSERT INTO direccion (c_postal, numero, calle, comuna_id, usuario_id) VALUES (@p, 1, @c, @cid, @r)", conn, tx))
+                {
+                    insDir.Parameters.AddWithValue("p", postal);
+                    insDir.Parameters.AddWithValue("c", cleanDir);
+                    insDir.Parameters.AddWithValue("cid", comunaRef);
+                    insDir.Parameters.AddWithValue("r", user.Value.Rut);
+                    await insDir.ExecuteNonQueryAsync();
+                }
+
+                rutEmp = user.Value.Rut;
+                await using (var chkRutEmp = new NpgsqlCommand("SELECT 1 FROM empresa WHERE rut_empresa = @re", conn, tx))
+                {
+                    chkRutEmp.Parameters.AddWithValue("re", rutEmp);
+                    if (await chkRutEmp.ExecuteScalarAsync() != null)
+                        rutEmp = $"76.{postal % 1000:D3}.000-K";
+                }
+
+                await using (var insEmp = new NpgsqlCommand(
+                    "INSERT INTO empresa (rut_empresa, razon_social, giro, sitio_web, telefono_id, direccion_id) VALUES (@re, @rz, @g, @sw, @tel, @dir)", conn, tx))
+                {
+                    insEmp.Parameters.AddWithValue("re", rutEmp);
+                    insEmp.Parameters.AddWithValue("rz", razon);
+                    insEmp.Parameters.AddWithValue("g", giro);
+                    insEmp.Parameters.AddWithValue("sw", string.IsNullOrWhiteSpace(sitio) ? DBNull.Value : sitio);
+                    insEmp.Parameters.AddWithValue("tel", telId.Value);
+                    insEmp.Parameters.AddWithValue("dir", postal);
+                    await insEmp.ExecuteNonQueryAsync();
+                }
+
+                await using (var insRep = new NpgsqlCommand("INSERT INTO representa (emprendedor_id, empresa_id) VALUES (@run, @re) ON CONFLICT DO NOTHING", conn, tx))
+                {
+                    insRep.Parameters.AddWithValue("run", user.Value.Rut);
+                    insRep.Parameters.AddWithValue("re", rutEmp);
+                    await insRep.ExecuteNonQueryAsync();
+                }
+
+                await tx.CommitAsync();
+                return Ok(ApiResponse<object>.Ok(
+                    new { rutEmpresa = rutEmp, nombreEmpresa = razon, sitioWeb = sitio, direccion = dirRaw, tipoNegocio = tipos },
+                    "Empresa registrada y actualizada."));
+            }
 
             await using (var updEmp = new NpgsqlCommand(
                 "UPDATE empresa SET razon_social = @rz, giro = @g, sitio_web = @sw WHERE rut_empresa = @re", conn))
@@ -695,6 +763,70 @@ public class ComprasController : ControllerBase
         }
     }
 
+    [HttpGet("ventas")]
+    public async Task<IActionResult> GetVentas()
+    {
+        try
+        {
+            var user = JwtHelper.VerifyToken(Request);
+            if (user == null)
+                return Unauthorized(ApiResponse<object?>.Fail("Debes iniciar sesión"));
+            if (!JwtHelper.IsSellerOrAdmin(user.Value))
+                return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object?>.Fail("Acceso denegado. Se requiere rol de emprendedor."));
+
+            await using var conn = await _db.OpenConnectionAsync();
+            var list = new List<object>();
+            await using var cmd = new NpgsqlCommand(
+                @"SELECT c.id_compra, to_char(c.fecha, 'YYYY-MM-DD'),
+                         COALESCE(NULLIF(TRIM(u.nombres || ' ' || u.apellidos), ''), 'Cliente'),
+                         COALESCE(dt.total_pago, 0), c.despacho_id,
+                         COALESCE(NULLIF(c.estado_compra, ''), (SELECT t.estado_despacho_id FROM tiene t WHERE t.despacho_id = c.despacho_id ORDER BY t.fecha DESC, t.hora DESC LIMIT 1), 'En Preparación'),
+                         COALESCE(d.empresa_transporte, 'Starken'),
+                         ARRAY(SELECT p.nombre FROM tiene_producto tp JOIN producto p ON p.codigo_item = tp.producto_id WHERE tp.compra_id = c.id_compra)
+                  FROM compra c
+                  LEFT JOIN usuario u ON u.rut = c.cliente_id
+                  LEFT JOIN detalle_tributario dt ON dt.id_tributario = c.tributario_id
+                  LEFT JOIN despacho d ON d.numero_seguimiento = c.despacho_id
+                  ORDER BY c.id_compra DESC", conn);
+            await using var r = await cmd.ExecuteReaderAsync();
+            while (await r.ReadAsync())
+            {
+                var rawEstado = r.GetString(5);
+                var estado = rawEstado == "Despachado" ? "Enviado" : rawEstado;
+                var prods = r.IsDBNull(7) ? Array.Empty<string>() : (string[])r.GetValue(7);
+                var despId = r.IsDBNull(4) ? (int?)null : r.GetInt32(4);
+                var courier = r.GetString(6);
+                list.Add(new
+                {
+                    numero = r.GetInt32(0).ToString(),
+                    fecha = r.IsDBNull(1) ? "" : r.GetString(1),
+                    comprador = r.GetString(2),
+                    estado,
+                    estadoTransaccion = estado == "Cancelada" ? "Cancelada" : (estado == "Entregado" ? "Completada" : "Pendiente"),
+                    requiereDespacho = despId.HasValue,
+                    productos = prods.Length > 0 ? prods : new[] { "Compra Enbu" },
+                    total = r.GetInt32(3),
+                    seguimiento = despId.HasValue
+                        ? new
+                        {
+                            numero = despId.Value.ToString(),
+                            courier,
+                            entrega = "Por Confirmar",
+                            destino = "Santiago",
+                            eventos = Array.Empty<object>(),
+                        }
+                        : null,
+                });
+            }
+            return Ok(ApiResponse<List<object>>.Ok(list, "Ventas obtenidas."));
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[Enbu.Api Error] {ex.Message}");
+            return StatusCode(500, ApiResponse<object?>.Fail("Error interno del servidor."));
+        }
+    }
+
     [HttpPost]
     public async Task<IActionResult> CreateCompra([FromBody] JsonElement body)
     {
@@ -1048,6 +1180,48 @@ public class CotizacionesController : ControllerBase
         return "Solicitada";
     }
 
+    private static (object Items, decimal Descuento, string SolicitudDescuento, string Notas) ParseDetalle(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return (Array.Empty<object>(), 0m, "", "");
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            object items = Array.Empty<object>();
+            if (root.TryGetProperty("items", out var itemsProp) && itemsProp.ValueKind == JsonValueKind.Array)
+                items = JsonSerializer.Deserialize<object>(itemsProp.GetRawText()) ?? Array.Empty<object>();
+            var desc = root.TryGetProperty("descuento", out var dProp) && dProp.TryGetDecimal(out var dVal) ? dVal : 0m;
+            var sol = root.TryGetProperty("solicitudDescuento", out var sProp) ? (sProp.GetString() ?? "") : "";
+            var notas = root.TryGetProperty("notas", out var nProp) ? (nProp.GetString() ?? "") : "";
+            return (items, desc, sol, notas);
+        }
+        catch
+        {
+            return (Array.Empty<object>(), 0m, "", "");
+        }
+    }
+
+    private static string? ExtractDetalleJson(JsonElement body, bool requireAnyDetailField = false)
+    {
+        var hasItems = body.TryGetProperty("items", out var itemsProp) && itemsProp.ValueKind == JsonValueKind.Array;
+        decimal dVal = 0m;
+        var hasDesc = body.TryGetProperty("descuento", out var dProp) && dProp.TryGetDecimal(out dVal);
+        var hasSol = body.TryGetProperty("solicitudDescuento", out var sProp);
+        var hasNotas = body.TryGetProperty("notas", out var nProp);
+        if (requireAnyDetailField && !hasItems && !hasDesc && !hasSol && !hasNotas)
+            return null;
+
+        var payload = new Dictionary<string, object?>
+        {
+            ["items"] = hasItems ? JsonSerializer.Deserialize<object>(itemsProp.GetRawText()) : Array.Empty<object>(),
+            ["descuento"] = hasDesc ? dVal : 0m,
+            ["solicitudDescuento"] = hasSol ? (sProp.GetString() ?? "") : "",
+            ["notas"] = hasNotas ? (nProp.GetString() ?? "") : "",
+        };
+        return JsonSerializer.Serialize(payload);
+    }
+
     [HttpGet]
     public async Task<IActionResult> GetCotizaciones()
     {
@@ -1060,20 +1234,21 @@ public class CotizacionesController : ControllerBase
             await using var conn = await _db.OpenConnectionAsync();
             var list = new List<object>();
             await using var cmd = new NpgsqlCommand(
-                @"SELECT num_cotizacion, to_char(fecha_solicitud, 'YYYY-MM-DD'), COALESCE(estado, 'Solicitada')
+                @"SELECT num_cotizacion, to_char(fecha_solicitud, 'YYYY-MM-DD'), COALESCE(estado, 'Solicitada'), detalle_json
                   FROM cotizacion ORDER BY num_cotizacion DESC", conn);
             await using var r = await cmd.ExecuteReaderAsync();
             while (await r.ReadAsync())
             {
+                var (items, descuento, solicitudDescuento, notas) = ParseDetalle(r.IsDBNull(3) ? null : r.GetString(3));
                 list.Add(new
                 {
                     id = r.GetInt32(0),
                     fecha = r.GetString(1),
                     estado = r.GetString(2),
-                    items = Array.Empty<object>(),
-                    descuento = 0,
-                    solicitudDescuento = "",
-                    notas = "",
+                    items,
+                    descuento,
+                    solicitudDescuento,
+                    notas,
                 });
             }
             return Ok(ApiResponse<List<object>>.Ok(list, "Cotizaciones obtenidas."));
@@ -1096,22 +1271,23 @@ public class CotizacionesController : ControllerBase
         {
             await using var conn = await _db.OpenConnectionAsync();
             await using var cmd = new NpgsqlCommand(
-                @"SELECT num_cotizacion, to_char(fecha_solicitud, 'YYYY-MM-DD'), COALESCE(estado, 'Solicitada')
+                @"SELECT num_cotizacion, to_char(fecha_solicitud, 'YYYY-MM-DD'), COALESCE(estado, 'Solicitada'), detalle_json
                   FROM cotizacion WHERE num_cotizacion = @id", conn);
             cmd.Parameters.AddWithValue("id", id);
             await using var r = await cmd.ExecuteReaderAsync();
             if (!await r.ReadAsync())
                 return NotFound(ApiResponse<object?>.Fail("Cotización no encontrada."));
 
+            var (items, descuento, solicitudDescuento, notas) = ParseDetalle(r.IsDBNull(3) ? null : r.GetString(3));
             var dto = new
             {
                 id = r.GetInt32(0),
                 fecha = r.GetString(1),
                 estado = r.GetString(2),
-                items = Array.Empty<object>(),
-                descuento = 0,
-                solicitudDescuento = "",
-                notas = "",
+                items,
+                descuento,
+                solicitudDescuento,
+                notas,
             };
             return Ok(ApiResponse<object>.Ok(dto, "Cotización encontrada."));
         }
@@ -1133,16 +1309,22 @@ public class CotizacionesController : ControllerBase
         {
             var estadoRaw = body.TryGetProperty("estado", out var eProp) ? eProp.GetString() : "Solicitada";
             var estado = NormalizeEstado(estadoRaw);
+            var detalleJson = ExtractDetalleJson(body) ?? "{}";
+            var (items, descuento, solicitudDescuento, notas) = ParseDetalle(detalleJson);
 
             await using var conn = await _db.OpenConnectionAsync();
             var id = await DbService.NextIdAsync(conn, "cotizacion", "num_cotizacion");
-            await using var cmd = new NpgsqlCommand("INSERT INTO cotizacion (num_cotizacion, fecha_solicitud, estado) VALUES (@id, CURRENT_DATE, @e)", conn);
+            await using var cmd = new NpgsqlCommand(
+                "INSERT INTO cotizacion (num_cotizacion, fecha_solicitud, estado, detalle_json) VALUES (@id, CURRENT_DATE, @e, @dj)", conn);
             cmd.Parameters.AddWithValue("id", id);
             cmd.Parameters.AddWithValue("e", estado);
+            cmd.Parameters.AddWithValue("dj", detalleJson);
             await cmd.ExecuteNonQueryAsync();
 
             return StatusCode(StatusCodes.Status201Created,
-                ApiResponse<object>.Ok(new { id, fecha = DateTime.Today.ToString("yyyy-MM-dd"), estado }, "Cotización creada."));
+                ApiResponse<object>.Ok(
+                    new { id, fecha = DateTime.Today.ToString("yyyy-MM-dd"), estado, items, descuento, solicitudDescuento, notas },
+                    "Cotización creada."));
         }
         catch (Exception ex)
         {
@@ -1162,11 +1344,14 @@ public class CotizacionesController : ControllerBase
         {
             var estadoRaw = body.TryGetProperty("estado", out var eProp) ? eProp.GetString() : "Solicitada";
             var estado = NormalizeEstado(estadoRaw);
+            var detalleJson = ExtractDetalleJson(body, requireAnyDetailField: true);
 
             await using var conn = await _db.OpenConnectionAsync();
-            await using var cmd = new NpgsqlCommand("UPDATE cotizacion SET estado = @e WHERE num_cotizacion = @id", conn);
+            await using var cmd = new NpgsqlCommand(
+                "UPDATE cotizacion SET estado = @e, detalle_json = COALESCE(@dj, detalle_json) WHERE num_cotizacion = @id", conn);
             cmd.Parameters.AddWithValue("id", id);
             cmd.Parameters.AddWithValue("e", estado);
+            cmd.Parameters.AddWithValue("dj", (object?)detalleJson ?? DBNull.Value);
             var rows = await cmd.ExecuteNonQueryAsync();
             if (rows == 0)
                 return NotFound(ApiResponse<object?>.Fail("Cotización no encontrada."));
