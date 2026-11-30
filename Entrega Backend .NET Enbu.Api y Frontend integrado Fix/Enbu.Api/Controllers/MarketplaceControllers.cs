@@ -659,7 +659,7 @@ public class ComprasController : ControllerBase
             var list = new List<object>();
             await using var cmd = new NpgsqlCommand(
                 @"SELECT c.id_compra, to_char(c.fecha, 'YYYY-MM-DD'), COALESCE(dt.total_pago, 0), COALESCE(dt.monto_neto, 0), COALESCE(dt.iva, 0), c.despacho_id,
-                         COALESCE((SELECT t.estado_despacho_id FROM tiene t WHERE t.despacho_id = c.despacho_id ORDER BY t.fecha DESC, t.hora DESC LIMIT 1), 'En Preparación'),
+                         COALESCE(NULLIF(c.estado_compra, ''), (SELECT t.estado_despacho_id FROM tiene t WHERE t.despacho_id = c.despacho_id ORDER BY t.fecha DESC, t.hora DESC LIMIT 1), 'En Preparación'),
                          ARRAY(SELECT p.nombre FROM tiene_producto tp JOIN producto p ON p.codigo_item = tp.producto_id WHERE tp.compra_id = c.id_compra)
                   FROM compra c
                   LEFT JOIN detalle_tributario dt ON dt.id_tributario = c.tributario_id
@@ -678,7 +678,7 @@ public class ComprasController : ControllerBase
                     vendedor = "Taller Andino",
                     comprador = user.Value.Nombre,
                     estado,
-                    estadoTransaccion = estado == "Entregado" ? "Completada" : "Pendiente",
+                    estadoTransaccion = estado == "Cancelada" ? "Cancelada" : (estado == "Entregado" ? "Completada" : "Pendiente"),
                     requiereDespacho = !r.IsDBNull(5),
                     productos = prods.Length > 0 ? prods : new[] { "Compra Enbu" },
                     total = r.GetInt32(2),
@@ -918,7 +918,78 @@ public class ComprasController : ControllerBase
                 }
             }
 
+            await using (var updCompraEst = new NpgsqlCommand("UPDATE compra SET estado_compra = @est WHERE id_compra = @id", conn))
+            {
+                updCompraEst.Parameters.AddWithValue("est", mapped);
+                updCompraEst.Parameters.AddWithValue("id", id);
+                await updCompraEst.ExecuteNonQueryAsync();
+            }
+
             return Ok(ApiResponse<object>.Ok(new { numero = id.ToString(), estado = raw, estadoDespacho = mapped }, "Estado actualizado."));
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[Enbu.Api Error] {ex.Message}");
+            return StatusCode(500, ApiResponse<object?>.Fail("Error interno del servidor."));
+        }
+    }
+
+    [HttpPut("{id:int}/cancelar")]
+    public async Task<IActionResult> CancelarCompra(int id)
+    {
+        try
+        {
+            var user = JwtHelper.VerifyToken(Request);
+            if (user == null)
+                return Unauthorized(ApiResponse<object?>.Fail("Debes iniciar sesión"));
+
+            await using var conn = await _db.OpenConnectionAsync();
+            string clienteId;
+            int? despachoId = null;
+            string estadoActual;
+
+            await using (var chk = new NpgsqlCommand(
+                "SELECT cliente_id, despacho_id, COALESCE(estado_compra, '') FROM compra WHERE id_compra = @id", conn))
+            {
+                chk.Parameters.AddWithValue("id", id);
+                await using var r = await chk.ExecuteReaderAsync();
+                if (!await r.ReadAsync())
+                    return NotFound(ApiResponse<object?>.Fail("Compra no encontrada."));
+                clienteId = r.GetString(0);
+                despachoId = r.IsDBNull(1) ? null : r.GetInt32(1);
+                estadoActual = r.GetString(2);
+            }
+
+            if (!user.Value.Admin && !string.Equals(clienteId, user.Value.Rut, StringComparison.OrdinalIgnoreCase))
+                return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object?>.Fail("No tienes permiso para cancelar esta compra."));
+
+            if (estadoActual.Equals("Cancelada", StringComparison.OrdinalIgnoreCase))
+            {
+                return Ok(ApiResponse<object>.Ok(
+                    new { numero = id.ToString(), estado = "Cancelada", estadoTransaccion = "Cancelada" },
+                    "La compra ya estaba cancelada."));
+            }
+
+            await using var tx = await conn.BeginTransactionAsync();
+
+            await using (var updCompra = new NpgsqlCommand("UPDATE compra SET estado_compra = 'Cancelada' WHERE id_compra = @id", conn, tx))
+            {
+                updCompra.Parameters.AddWithValue("id", id);
+                await updCompra.ExecuteNonQueryAsync();
+            }
+
+            await using (var restoreStock = new NpgsqlCommand(
+                @"UPDATE producto SET cantidad_disponible = COALESCE(cantidad_disponible, 0) + 1
+                  WHERE codigo_item IN (SELECT producto_id FROM tiene_producto WHERE compra_id = @id)", conn, tx))
+            {
+                restoreStock.Parameters.AddWithValue("id", id);
+                await restoreStock.ExecuteNonQueryAsync();
+            }
+
+            await tx.CommitAsync();
+            return Ok(ApiResponse<object>.Ok(
+                new { numero = id.ToString(), estado = "Cancelada", estadoTransaccion = "Cancelada" },
+                "Compra cancelada con éxito."));
         }
         catch (Exception ex)
         {

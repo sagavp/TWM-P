@@ -108,15 +108,33 @@ export default function Purchases() {
   function cancel(order) {
     if (order.estadoTransaccion !== 'Pendiente') return;
     console.log({ tipo: 'cancelacion', orden: order.numero, estado: 'Cancelada' });
-    if (shop) shop.cancelPurchase(order.numero);
-    else {
-      setLocalPurchases((current) =>
-        current.map((item) =>
-          item.numero === order.numero ? { ...item, estado: 'Cancelada', estadoTransaccion: 'Cancelada' } : item,
-        ),
+    const prevEstado = order.estado;
+    const prevTransaccion = order.estadoTransaccion;
+    const markCancelled = (list) =>
+      list.map((item) =>
+        item.numero === order.numero ? { ...item, estado: 'Cancelada', estadoTransaccion: 'Cancelada' } : item,
       );
+    setRemotePurchases(markCancelled);
+    if (shop) shop.cancelPurchase(order.numero);
+    else setLocalPurchases(markCancelled);
+
+    if (/^\d+$/.test(String(order.numero))) {
+      api(`/api/compras/${order.numero}/cancelar`, { method: 'PUT' })
+        .then(() => {
+          notify.success(`Orden #${order.numero} cancelada`);
+        })
+        .catch((err) => {
+          const revert = (list) =>
+            list.map((item) =>
+              item.numero === order.numero ? { ...item, estado: prevEstado, estadoTransaccion: prevTransaccion } : item,
+            );
+          setRemotePurchases(revert);
+          if (!shop) setLocalPurchases(revert);
+          notify.error(err?.message || 'No se pudo cancelar la orden');
+        });
+    } else {
+      notify.success(`Orden #${order.numero} cancelada`);
     }
-    notify.success(`Orden #${order.numero} cancelada`);
   }
 
   function openTracking(order) {

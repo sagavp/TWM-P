@@ -15,6 +15,7 @@ public static class DatabaseSeeder
         await ExecuteAsync(conn, @"ALTER TABLE usuario ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TRUE");
         await ExecuteAsync(conn, @"ALTER TABLE categoria ADD COLUMN IF NOT EXISTS categoria_padre_id INTEGER REFERENCES categoria(id_categoria) ON DELETE SET NULL");
         await ExecuteAsync(conn, @"ALTER TABLE empresa ALTER COLUMN sitio_web TYPE varchar(60)");
+        await ExecuteAsync(conn, @"ALTER TABLE compra ADD COLUMN IF NOT EXISTS estado_compra VARCHAR(30)");
         await ExecuteAsync(conn, @"
             DO $$
             BEGIN
@@ -152,19 +153,52 @@ public static class DatabaseSeeder
                 await ExecuteAsync(conn, "INSERT INTO telefono (numero, codigo_pais, usuario_id) VALUES (@t, '+56', @r) ON CONFLICT DO NOTHING", ("t", u.Telefono), ("r", u.Rut));
             }
 
-            // Semilla inicial de productos y servicios en PostgreSQL si la tabla está vacía
-            await ExecuteAsync(conn,
-                @"INSERT INTO producto (codigo_item, nombre, estado_uso, precio_base, sku, cantidad_disponible, categoria_id)
-                  VALUES
-                    (1, 'Notebook 14 Pulgadas', TRUE, 549990, 'NB-14-001', 8, 6),
-                    (2, 'Audífonos Bluetooth', TRUE, 39990, 'AUD-BT-02', 15, 7),
-                    (3, 'Café En Grano 1 Kg', TRUE, 12990, 'CAF-GR-03', 20, 10),
-                    (4, 'Celular 128 GB', TRUE, 279990, 'CEL-128-04', 10, 9)
-                  ON CONFLICT (codigo_item) DO NOTHING");
-            await ExecuteAsync(conn,
-                @"INSERT INTO publica_producto (emprendedor_id, producto_id)
-                  VALUES ('15.234.567-4', 1), ('15.234.567-4', 2), ('11.111.111-1', 3), ('11.111.111-1', 4)
-                  ON CONFLICT DO NOTHING");
+            // Semilla inicial de los productos del catálogo en PostgreSQL (sin duplicar si ya existen)
+            var catalogProducts = new (string Nombre, decimal Precio, string Sku, int Stock, int CategoriaId, string EmprendedorRut)[]
+            {
+                ("Notebook 14 Pulgadas", 549990m, "NB-14-001", 8, 6, "15.234.567-4"),
+                ("Audífonos Inalámbricos", 39990m, "AUD-IN-002", 15, 7, "15.234.567-4"),
+                ("Consola De Juegos", 429990m, "CON-JG-003", 10, 8, "15.234.567-4"),
+                ("Smart TV 50 Pulgadas", 329990m, "TV-50-004", 6, 1, "15.234.567-4"),
+                ("Celular 128 GB", 279990m, "CEL-128-04", 10, 9, "11.111.111-1"),
+                ("Juego De Ollas", 45990m, "OLL-JG-006", 12, 2, "11.111.111-1"),
+                ("Café En Grano 1 Kg", 12990m, "CAF-GR-03", 20, 10, "11.111.111-1"),
+                ("Cubrevolante De Cuero", 18990m, "CUB-CU-008", 14, 11, "15.234.567-4"),
+                ("Novela Contemporánea", 14990m, "NOV-CO-009", 18, 12, "11.111.111-1"),
+                ("Zapatillas Urbanas", 49990m, "ZAP-UR-010", 12, 3, "15.234.567-4"),
+                ("Set De Bloques", 22990m, "BLO-ST-011", 16, 13, "11.111.111-1"),
+                ("Cuaderno Universitario", 3990m, "CUA-UN-012", 40, 14, "11.111.111-1"),
+            };
+
+            foreach (var prod in catalogProducts)
+            {
+                await using var chkProd = new NpgsqlCommand("SELECT codigo_item FROM producto WHERE lower(nombre) = lower(@n) LIMIT 1", conn);
+                chkProd.Parameters.AddWithValue("n", prod.Nombre);
+                var existingId = await chkProd.ExecuteScalarAsync();
+                int itemId;
+                if (existingId != null && existingId != DBNull.Value)
+                {
+                    itemId = Convert.ToInt32(existingId);
+                }
+                else
+                {
+                    await using var maxCmd = new NpgsqlCommand("SELECT COALESCE(MAX(codigo_item), 0) + 1 FROM producto", conn);
+                    itemId = Convert.ToInt32(await maxCmd.ExecuteScalarAsync());
+                    await ExecuteAsync(conn,
+                        @"INSERT INTO producto (codigo_item, nombre, estado_uso, precio_base, sku, cantidad_disponible, categoria_id)
+                          VALUES (@id, @n, TRUE, @p, @sku, @st, @cid) ON CONFLICT (codigo_item) DO NOTHING",
+                        ("id", itemId), ("n", prod.Nombre), ("p", prod.Precio), ("sku", prod.Sku), ("st", prod.Stock), ("cid", prod.CategoriaId));
+                }
+
+                await using var chkPub = new NpgsqlCommand("SELECT 1 FROM publica_producto WHERE producto_id = @id LIMIT 1", conn);
+                chkPub.Parameters.AddWithValue("id", itemId);
+                if (await chkPub.ExecuteScalarAsync() == null)
+                {
+                    await ExecuteAsync(conn,
+                        "INSERT INTO publica_producto (emprendedor_id, producto_id) VALUES (@r, @id) ON CONFLICT DO NOTHING",
+                        ("r", prod.EmprendedorRut), ("id", itemId));
+                }
+            }
             await ExecuteAsync(conn,
                 @"INSERT INTO servicio (codigo_item, nombre, tarifa_base, modalidad, restriccion_edad, duracion_estimada, categoria_id)
                   VALUES
