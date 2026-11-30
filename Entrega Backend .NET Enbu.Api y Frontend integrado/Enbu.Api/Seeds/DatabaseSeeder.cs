@@ -1,0 +1,172 @@
+using Npgsql;
+
+namespace Enbu.Api.Seeds;
+
+// Inicializa las tablas vacías de create_tables.txt con los catálogos base y usuario admin
+public static class DatabaseSeeder
+{
+    public static async Task InitializeAsync(string connectionString)
+    {
+        await using var conn = new NpgsqlConnection(connectionString);
+        await conn.OpenAsync();
+
+        await ExecuteAsync(conn, @"ALTER TABLE usuario ALTER COLUMN ""contraseña"" TYPE varchar(72)");
+        await ExecuteAsync(conn, @"ALTER TABLE usuario ADD COLUMN IF NOT EXISTS es_admin BOOLEAN NOT NULL DEFAULT FALSE");
+        await ExecuteAsync(conn, @"ALTER TABLE usuario ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TRUE");
+        await ExecuteAsync(conn, @"ALTER TABLE categoria ADD COLUMN IF NOT EXISTS categoria_padre_id INTEGER REFERENCES categoria(id_categoria) ON DELETE SET NULL");
+
+        var regions = new (int Id, string Nombre, string Provincia, string[] Comunas)[]
+        {
+            (1, "Metropolitana de Santiago", "Santiago", new[] { "Santiago", "Providencia", "Maipú", "Ñuñoa" }),
+            (2, "Valparaíso", "Valparaíso", new[] { "Valparaíso", "Viña Del Mar" }),
+            (3, "Ñuble", "Diguillín", new[] { "Chillán", "San Carlos" }),
+            (4, "Biobío", "Concepción", new[] { "Concepción", "Talcahuano" }),
+        };
+
+        var comunaId = 1;
+        foreach (var r in regions)
+        {
+            await ExecuteAsync(conn,
+                "INSERT INTO region (id_region, nombre, superficie) VALUES (@id, @n, 15000) ON CONFLICT (id_region) DO NOTHING",
+                ("id", r.Id), ("n", r.Nombre));
+            await ExecuteAsync(conn,
+                "INSERT INTO provincia (id_provincia, nombre, superficie, region_id) VALUES (@id, @p, 5000, @id) ON CONFLICT (id_provincia) DO NOTHING",
+                ("id", r.Id), ("p", r.Provincia));
+            foreach (var c in r.Comunas)
+            {
+                await ExecuteAsync(conn,
+                    @"INSERT INTO comuna (id_comuna, nombre, superficie, provincia_id)
+                      SELECT @cid, @cn, 300, @pid
+                      WHERE NOT EXISTS (SELECT 1 FROM comuna WHERE lower(nombre) = lower(@cn))
+                      ON CONFLICT (id_comuna) DO NOTHING",
+                    ("cid", comunaId), ("cn", c), ("pid", r.Id));
+                comunaId++;
+            }
+        }
+
+        var estados = new[]
+        {
+            ("En Preparación", "Pedido recibido y en preparación"),
+            ("Despachado", "Pedido entregado al transporte"),
+            ("En reparto", "Pedido en camino al destino"),
+            ("Entregado", "Pedido recibido por el cliente"),
+        };
+        foreach (var (nombre, desc) in estados)
+        {
+            await ExecuteAsync(conn,
+                "INSERT INTO estado_despacho (nombre_estado, descripcion) VALUES (@n, @d) ON CONFLICT (nombre_estado) DO NOTHING",
+                ("n", nombre), ("d", desc));
+        }
+
+        var medios = new[]
+        {
+            (1, "Tarjeta", "Pago con tarjeta"),
+            (2, "Transferencia", "Transferencia bancaria"),
+            (3, "Onepay", "Billetera digital Onepay"),
+        };
+        foreach (var (id, nombre, desc) in medios)
+        {
+            await ExecuteAsync(conn,
+                "INSERT INTO medio_pago (id_mediopago, nombre_medio, descripcion, activo) VALUES (@id, @n, @d, TRUE) ON CONFLICT (id_mediopago) DO NOTHING",
+                ("id", id), ("n", nombre), ("d", desc));
+        }
+
+        var categorias = new (int Id, string? Pasillo, string Nombre, string Desc)[]
+        {
+            (1, "Pasillo 1", "Electrónica y Televisión", "Tecnología: audio, celulares y electrónica"),
+            (2, "Pasillo 2", "Hogar y Cocina", "Muebles, decoración y artículos de cocina"),
+            (3, "Pasillo 3", "Ropa, moda y calzado", "Vestuario, accesorios de moda y calzado"),
+            (4, null, "Vehículos", "Reparación, pintura y mecánica general"),
+            (5, null, "Abogados", "Asesoría legal y servicios jurídicos"),
+            (6, "Pasillo 4", "Computación y Tecnología", "Equipos informáticos y soporte técnico"),
+            (7, "Pasillo 5", "Audio y Música", "Audífonos, parlantes e instrumentos"),
+            (8, "Pasillo 6", "Juegos y Consolas", "Consolas y videojuegos"),
+            (9, "Pasillo 7", "Celulares", "Smartphones y accesorios"),
+            (10, "Pasillo 8", "Alimentación", "Alimentos, café y despensa"),
+            (11, "Pasillo 9", "Accesorios para vehículos", "Repuestos y accesorios automotrices"),
+            (12, "Pasillo 10", "Libros e instrumentos", "Lectura y cultura"),
+            (13, "Pasillo 11", "Juguetes y Niños", "Juegos didácticos e infantiles"),
+            (14, "Pasillo 12", "Útiles y librería", "Cuadernos y artículos escolares"),
+            (15, null, "Servicios domésticos", "Aseo, jardín y hogar"),
+            (16, null, "Clases particulares", "Educación y tutorías"),
+            (17, null, "Servicio de salud", "Consultas médicas y bienestar"),
+        };
+        foreach (var (id, pasillo, nombre, desc) in categorias)
+        {
+            await ExecuteAsync(conn,
+                @"INSERT INTO categoria (id_categoria, ubicacion_pasillo, nombre_categoria, descripcion, activa)
+                  VALUES (@id, @p, @n, @d, TRUE) ON CONFLICT (id_categoria) DO NOTHING",
+                ("id", id), ("p", (object?)pasillo ?? DBNull.Value), ("n", nombre), ("d", desc));
+        }
+
+        // Hashear contraseñas en texto plano si existieran
+        var plainUsers = new List<(string Rut, string Clave)>();
+        await using (var cmd = new NpgsqlCommand(@"SELECT rut, ""contraseña"" FROM usuario WHERE ""contraseña"" NOT LIKE '$2%'", conn))
+        await using (var reader = await cmd.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+                plainUsers.Add((reader.GetString(0), reader.GetString(1)));
+        }
+        foreach (var (rut, clave) in plainUsers)
+        {
+            var hashed = BCrypt.Net.BCrypt.HashPassword(clave, 10);
+            await ExecuteAsync(conn, @"UPDATE usuario SET ""contraseña"" = @h WHERE rut = @r", ("h", hashed), ("r", rut));
+        }
+
+        var demoUsers = new (string Rut, string Nombre, string Apellido, string Correo, int Telefono, string Clave, DateOnly Nacimiento, bool EsAdmin, bool EsCliente, bool EsEmprendedor)[]
+        {
+            ("22.222.222-2", "Admin", "Enbu", Environment.GetEnvironmentVariable("ADMIN_EMAIL") ?? "admin@enbu.cl", 922222222, Environment.GetEnvironmentVariable("ADMIN_PASSWORD") ?? "Admin1234", new DateOnly(1985, 3, 10), true, true, true),
+            ("11.111.111-1", "Cliente", "Enbu", "cliente@enbu.cl", 911111111, "Enbu1234", new DateOnly(1990, 1, 15), false, true, true),
+            ("15.234.567-4", "Camila", "Soto", "camila@enbu.cl", 933333333, "Vende1234", new DateOnly(1994, 7, 21), false, true, true),
+            ("17.654.321-3", "Andrés", "Muñoz", "andres@enbu.cl", 944444444, "Vende1234", new DateOnly(2001, 11, 2), false, true, false),
+        };
+
+        foreach (var u in demoUsers)
+        {
+            var hash = BCrypt.Net.BCrypt.HashPassword(u.Clave, 10);
+            await ExecuteAsync(conn,
+                @"INSERT INTO usuario (rut, nombres, apellidos, ""contraseña"", fecha_nacimiento, es_admin, activo)
+                  VALUES (@r, @n, @a, @h, @f, @adm, TRUE)
+                  ON CONFLICT (rut) DO UPDATE SET es_admin = EXCLUDED.es_admin",
+                ("r", u.Rut), ("n", u.Nombre), ("a", u.Apellido), ("h", hash), ("f", u.Nacimiento), ("adm", u.EsAdmin));
+            if (u.EsCliente)
+                await ExecuteAsync(conn, "INSERT INTO cliente (id_usuario) VALUES (@r) ON CONFLICT DO NOTHING", ("r", u.Rut));
+            if (u.EsEmprendedor)
+                await ExecuteAsync(conn, "INSERT INTO emprendedor (id_usuario) VALUES (@r) ON CONFLICT DO NOTHING", ("r", u.Rut));
+            await ExecuteAsync(conn, "INSERT INTO correo (email, usuario_id) VALUES (@e, @r) ON CONFLICT DO NOTHING", ("e", u.Correo), ("r", u.Rut));
+            await ExecuteAsync(conn, "INSERT INTO telefono (numero, codigo_pais, usuario_id) VALUES (@t, '+56', @r) ON CONFLICT DO NOTHING", ("t", u.Telefono), ("r", u.Rut));
+        }
+
+        // Semilla inicial de productos y servicios en PostgreSQL si la tabla está vacía
+        await ExecuteAsync(conn,
+            @"INSERT INTO producto (codigo_item, nombre, estado_uso, precio_base, sku, cantidad_disponible, categoria_id)
+              VALUES
+                (1, 'Notebook 14 Pulgadas', TRUE, 549990, 'NB-14-001', 8, 6),
+                (2, 'Audífonos Bluetooth', TRUE, 39990, 'AUD-BT-02', 15, 7),
+                (3, 'Café En Grano 1 Kg', TRUE, 12990, 'CAF-GR-03', 20, 10),
+                (4, 'Celular 128 GB', TRUE, 279990, 'CEL-128-04', 10, 9)
+              ON CONFLICT (codigo_item) DO NOTHING");
+        await ExecuteAsync(conn,
+            @"INSERT INTO publica_producto (emprendedor_id, producto_id)
+              VALUES ('15.234.567-4', 1), ('15.234.567-4', 2), ('11.111.111-1', 3), ('11.111.111-1', 4)
+              ON CONFLICT DO NOTHING");
+        await ExecuteAsync(conn,
+            @"INSERT INTO servicio (codigo_item, nombre, tarifa_base, modalidad, restriccion_edad, duracion_estimada, categoria_id)
+              VALUES
+                (1, 'Servicio De Aseo', 25000, '2 horas', 0, '02:00:00', 15),
+                (2, 'Clases De Matemática', 18000, '1 hora', 0, '01:00:00', 16)
+              ON CONFLICT (codigo_item) DO NOTHING");
+        await ExecuteAsync(conn,
+            @"INSERT INTO publica_servicio (emprendedor_id, servicio_id)
+              VALUES ('15.234.567-4', 1), ('15.234.567-4', 2)
+              ON CONFLICT DO NOTHING");
+    }
+
+    private static async Task ExecuteAsync(NpgsqlConnection conn, string sql, params (string Name, object Value)[] parameters)
+    {
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var (name, val) in parameters)
+            cmd.Parameters.AddWithValue(name, val);
+        await cmd.ExecuteNonQueryAsync();
+    }
+}
