@@ -149,28 +149,47 @@ export default function Management() {
   }, []);
 
   function saveListing(payload) {
+    const isEdit = Boolean(payload.id);
+    const tempId = isEdit ? payload.id : Date.now();
     setItems((current) => {
-      if (payload.id) return current.map((item) => (item.id === payload.id ? payload : item));
-      const id = current.reduce((max, item) => Math.max(max, item.id), 0) + 1;
-      return [...current, { ...payload, id }];
+      if (isEdit) {
+        return current.map((item) => (item.id === payload.id && item.tipo === payload.tipo ? payload : item));
+      }
+      return [...current, { ...payload, id: tempId }];
     });
-    const request = payload.id
+    const request = isEdit
       ? api(`/api/publicaciones/${payload.id}`, { method: 'PUT', body: JSON.stringify(payload) })
       : api('/api/publicaciones', { method: 'POST', body: JSON.stringify(payload) });
-    request.catch(() => {});
+    request
+      .then((created) => {
+        if (!isEdit && created?.id != null) {
+          setItems((current) =>
+            current.map((item) => (item.id === tempId && item.tipo === payload.tipo ? { ...item, id: created.id } : item)),
+          );
+        }
+      })
+      .catch((err) => {
+        notify.error(err?.message || 'No se pudo guardar la publicación');
+      });
     if (payload.precioOferta) {
       shop?.addNotice({ nombre: payload.nombre, precio: Number(payload.precioOferta) });
       console.log({ tipo: 'oferta', nombre: payload.nombre, precio: Number(payload.precioOferta) });
     }
-    notify.success(payload.id ? 'Publicación actualizada con éxito' : 'Publicación creada con éxito');
+    notify.success(isEdit ? 'Publicación actualizada con éxito' : 'Publicación creada con éxito');
     setFormOpen(false);
   }
 
   function confirmDelete() {
     const removed = pendingDelete;
-    setItems((current) => current.filter((item) => item.id !== removed.id));
-    api(`/api/publicaciones/${removed.id}?tipo=${removed.tipo}`, { method: 'DELETE' }).catch(() => {});
-    notify.success('Publicación eliminada con éxito');
+    setItems((current) => current.filter((item) => !(item.id === removed.id && item.tipo === removed.tipo)));
+    api(`/api/publicaciones/${removed.id}?tipo=${removed.tipo}`, { method: 'DELETE' })
+      .then(() => {
+        notify.success('Publicación eliminada con éxito');
+      })
+      .catch((err) => {
+        setItems((current) => [...current, removed]);
+        notify.error(err?.message || 'No se pudo eliminar la publicación');
+      });
     setDeleteOpen(false);
   }
 
@@ -254,7 +273,7 @@ export default function Management() {
               </TableRow>
             ) : (
               visible.map((item) => (
-                <TableRow key={item.id}>
+                <TableRow key={`${item.tipo}-${item.id}`}>
                   <TableCell>{item.id}</TableCell>
                   <TableCell>{item.nombre}</TableCell>
                   <TableCell>{item.estado}</TableCell>
