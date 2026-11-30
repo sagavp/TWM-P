@@ -1,0 +1,434 @@
+{
+  "info": {
+    "name": "Enbu Marketplace API - Evaluación Backend (.NET + PostgreSQL)",
+    "description": "Colección oficial para la evaluación en vivo e Informe Técnico: 0. Login JWT (3 roles) + 4 CRUDs completos (1 Cliente, 1 Emprendedor, 2 Administrador) + Pruebas de Seguridad y Validación (200, 201, 400, 401, 403, 404, 409).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3001", "type": "string" },
+    { "key": "token", "value": "", "type": "string" },
+    { "key": "productoId", "value": "5", "type": "string" },
+    { "key": "categoriaId", "value": "18", "type": "string" },
+    { "key": "cotizacionId", "value": "1", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "0. Autenticación y Login JWT (Guarda Token Automáticamente)",
+      "item": [
+        {
+          "name": "POST Login Administrador (200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res && res.data && res.data.token) {",
+                  "  pm.collectionVariables.set('token', res.data.token);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rut\": \"22.222.222-2\",\n  \"password\": \"Admin1234\",\n  \"role\": \"administrador\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "POST Login Emprendedor (200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res && res.data && res.data.token) {",
+                  "  pm.collectionVariables.set('token', res.data.token);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rut\": \"15.234.567-4\",\n  \"password\": \"Vende1234\",\n  \"role\": \"emprendedor\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "POST Login Cliente (200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res && res.data && res.data.token) {",
+                  "  pm.collectionVariables.set('token', res.data.token);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rut\": \"11.111.111-1\",\n  \"password\": \"Enbu1234\",\n  \"role\": \"cliente\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "POST Login Contraseña Incorrecta (400 Bad Request)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rut\": \"22.222.222-2\",\n  \"password\": \"ClaveErronea\",\n  \"role\": \"administrador\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. CRUD Cliente - Cotizaciones y Carrito",
+      "item": [
+        {
+          "name": "POST Crear Cotización (201 Created)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res && res.data && res.data.id) {",
+                  "  pm.collectionVariables.set('cotizacionId', String(res.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"estado\": \"Solicitada\",\n  \"descuento\": 5000,\n  \"solicitudDescuento\": \"Descuento por compra mayorista\",\n  \"notas\": \"Entrega en oficina central\"\n}"
+            },
+            "url": "{{baseUrl}}/api/cotizaciones"
+          }
+        },
+        {
+          "name": "GET Listar Cotizaciones (200 OK)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/cotizaciones"
+          }
+        },
+        {
+          "name": "PUT Actualizar Estado de Cotización (200 OK)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"estado\": \"Aceptada Por El Cliente\"\n}"
+            },
+            "url": "{{baseUrl}}/api/cotizaciones/{{cotizacionId}}"
+          }
+        },
+        {
+          "name": "DELETE Eliminar Cotización (200 OK)",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/cotizaciones/{{cotizacionId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. CRUD Emprendedor - Productos y Publicaciones",
+      "item": [
+        {
+          "name": "POST Crear Producto (201 Created)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res && res.data && res.data.id) {",
+                  "  pm.collectionVariables.set('productoId', String(res.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nombre\": \"Teclado Mecánico RGB\",\n  \"precio\": 45990,\n  \"stock\": 15,\n  \"sku\": \"TEC-RGB-01\",\n  \"categoriaId\": \"computacion\"\n}"
+            },
+            "url": "{{baseUrl}}/api/productos"
+          }
+        },
+        {
+          "name": "GET Listar Productos (200 OK)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/productos"
+          }
+        },
+        {
+          "name": "GET Obtener Producto por ID (200 OK)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/productos/{{productoId}}"
+          }
+        },
+        {
+          "name": "PUT Actualizar Producto (200 OK)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nombre\": \"Teclado Mecánico Pro\",\n  \"precio\": 49990,\n  \"stock\": 20,\n  \"sku\": \"TEC-PRO-02\",\n  \"categoriaId\": \"computacion\"\n}"
+            },
+            "url": "{{baseUrl}}/api/productos/{{productoId}}"
+          }
+        },
+        {
+          "name": "DELETE Eliminar Producto (200 OK)",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/productos/{{productoId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. CRUD Administrador 1 - Gestión de Usuarios",
+      "item": [
+        {
+          "name": "GET Listar Usuarios (200 OK)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/usuarios"
+          }
+        },
+        {
+          "name": "POST Crear Usuario con Módulo 11 (201 Created)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rut\": \"19.876.543-0\",\n  \"nombre\": \"Camila\",\n  \"apellido\": \"Ríos\",\n  \"correo\": \"camila.rios@mail.com\",\n  \"telefono\": \"+56987654321\",\n  \"fechaNacimiento\": \"1998-04-15\",\n  \"roles\": [\"cliente\"]\n}"
+            },
+            "url": "{{baseUrl}}/api/usuarios"
+          }
+        },
+        {
+          "name": "GET Obtener Usuario por RUT (200 OK)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/usuarios/19.876.543-0"
+          }
+        },
+        {
+          "name": "PUT Actualizar Usuario (200 OK)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nombre\": \"Camila Andrea\",\n  \"apellido\": \"Ríos\",\n  \"correo\": \"camila.rios@mail.com\",\n  \"roles\": [\"cliente\", \"emprendedor\"]\n}"
+            },
+            "url": "{{baseUrl}}/api/usuarios/19.876.543-0"
+          }
+        },
+        {
+          "name": "DELETE Eliminar Usuario (200 OK)",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/usuarios/19.876.543-0"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. CRUD Administrador 2 - Gestión de Categorías",
+      "item": [
+        {
+          "name": "GET Listar Categorías (200 OK)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/categorias"
+          }
+        },
+        {
+          "name": "POST Crear Categoría (201 Created)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res && res.data && res.data.id) {",
+                  "  pm.collectionVariables.set('categoriaId', String(res.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nombre\": \"Deportes y Fitness\",\n  \"descripcion\": \"Artículos deportivos y entrenamiento\",\n  \"activa\": true\n}"
+            },
+            "url": "{{baseUrl}}/api/categorias"
+          }
+        },
+        {
+          "name": "GET Obtener Categoría por ID (200 OK)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/categorias/{{categoriaId}}"
+          }
+        },
+        {
+          "name": "PUT Actualizar Categoría (200 OK)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nombre\": \"Deportes y Outdoor\",\n  \"descripcion\": \"Equipamiento deportivo y aire libre\",\n  \"activa\": true\n}"
+            },
+            "url": "{{baseUrl}}/api/categorias/{{categoriaId}}"
+          }
+        },
+        {
+          "name": "DELETE Eliminar Categoría (200 OK)",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/categorias/{{categoriaId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Seguridad, Roles y Pruebas Negativas (400, 401, 403, 404, 409)",
+      "item": [
+        {
+          "name": "GET Perfil sin Token JWT (401 Unauthorized)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/usuarios/me"
+          }
+        },
+        {
+          "name": "GET Panel Admin Usuarios sin Token (401 Unauthorized)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/admin/usuarios"
+          }
+        },
+        {
+          "name": "POST Registro con RUT Inválido Módulo 11 (400 Bad Request)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rut\": \"21-K\",\n  \"nombre\": \"Ana\",\n  \"apellido\": \"Pérez\",\n  \"correo\": \"ana@correo.cl\",\n  \"fechaNacimiento\": \"1995-05-10\",\n  \"telefono\": \"+56912345678\",\n  \"calle\": \"Los Aromos\",\n  \"numero\": \"45\",\n  \"region\": \"Metropolitana\",\n  \"comuna\": \"Santiago\",\n  \"password\": \"Secreta123\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/registro"
+          }
+        },
+        {
+          "name": "POST Correo Duplicado (409 Conflict)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nombre\": \"Ana\",\n  \"correo\": \"admin@enbu.cl\"\n}"
+            },
+            "url": "{{baseUrl}}/api/usuarios"
+          }
+        },
+        {
+          "name": "GET Usuario Inexistente (404 Not Found)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/usuarios/99.999.999-9"
+          }
+        }
+      ]
+    }
+  ]
+}
