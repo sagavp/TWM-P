@@ -27,8 +27,9 @@ import { sameRut } from '../../utils/rut/rut';
 import UserDialog from './components/UserDialog/UserDialog';
 
 export default function AdminUsers() {
-  const { people, currentUser, createPerson, updatePerson, removePerson, mergePeople } = usePeople();
+  const { currentUser } = usePeople();
   const notify = useNotify();
+  const [users, setUsers] = useState([]);
   const [query, setQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('todos');
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -38,14 +39,17 @@ export default function AdminUsers() {
   useEffect(() => {
     api('/api/admin/usuarios')
       .then((rows) => {
-        if (Array.isArray(rows) && rows.length) mergePeople(rows);
+        setUsers(Array.isArray(rows) ? rows : []);
       })
-      .catch(() => {});
+      .catch((err) => {
+        setUsers([]);
+        notify.error(err?.message || 'No se pudieron cargar los usuarios');
+      });
   }, []);
 
   const visible = useMemo(() => {
     const text = query.trim().toLowerCase();
-    return people.filter((person) => {
+    return users.filter((person) => {
       const roleOk = roleFilter === 'todos' || (person.roles || []).includes(roleFilter);
       const fullName = `${person.nombre || ''} ${person.apellido || ''}`.toLowerCase();
       const textOk =
@@ -55,45 +59,43 @@ export default function AdminUsers() {
         String(person.correo || '').toLowerCase().includes(text);
       return roleOk && textOk;
     });
-  }, [people, query, roleFilter]);
+  }, [users, query, roleFilter]);
 
   async function handleSave(payload, isEditing) {
     if (isEditing) {
       try {
-        await api(`/api/admin/usuarios/${encodeURIComponent(payload.rut)}`, {
+        const updated = await api(`/api/admin/usuarios/${encodeURIComponent(payload.rut)}`, {
           method: 'PUT',
           body: JSON.stringify({ ...payload, telefono: payload.telefonos?.[0] }),
         });
-      } catch (err) {
-        if (err?.status) {
-          notify.error(err.message || 'No se pudo actualizar el usuario');
+        if (!updated) {
+          notify.error('No se pudo conectar con el servidor para actualizar el usuario');
           return;
         }
-      }
-      const err = updatePerson(payload.rut, payload);
-      if (err) {
-        notify.error(err);
+        setUsers((current) =>
+          current.map((item) => (sameRut(item.rut, updated.rut || payload.rut) ? updated : item)),
+        );
+        notify.success('Usuario actualizado con éxito');
+      } catch (err) {
+        notify.error(err?.message || 'No se pudo actualizar el usuario');
         return;
       }
-      notify.success('Usuario actualizado con éxito');
     } else {
       try {
-        await api('/api/admin/usuarios', {
+        const created = await api('/api/admin/usuarios', {
           method: 'POST',
           body: JSON.stringify({ ...payload, telefono: payload.telefonos?.[0] }),
         });
-      } catch (err) {
-        if (err?.status) {
-          notify.error(err.message || 'No se pudo crear el usuario');
+        if (!created) {
+          notify.error('No se pudo conectar con el servidor para crear el usuario');
           return;
         }
-      }
-      const err = createPerson(payload);
-      if (err) {
-        notify.error(err);
+        setUsers((current) => [...current, created]);
+        notify.success('Usuario creado con éxito');
+      } catch (err) {
+        notify.error(err?.message || 'No se pudo crear el usuario');
         return;
       }
-      notify.success('Usuario creado con éxito');
     }
     setDialogOpen(false);
     setDraft(null);
@@ -107,42 +109,47 @@ export default function AdminUsers() {
     const nextActivo = person.activo === false;
     console.log({ tipo: 'estado_usuario', rut: person.rut, activo: nextActivo });
     try {
-      await api(`/api/admin/usuarios/${encodeURIComponent(person.rut)}`, {
+      const updated = await api(`/api/admin/usuarios/${encodeURIComponent(person.rut)}`, {
         method: 'PUT',
         body: JSON.stringify({ ...person, telefono: person.telefonos?.[0], activo: nextActivo }),
       });
-    } catch (err) {
-      if (err?.status) {
-        notify.error(err.message || 'No se pudo actualizar el estado');
+      if (!updated) {
+        notify.error('No se pudo conectar con el servidor para actualizar el estado');
         return;
       }
+      setUsers((current) =>
+        current.map((item) => (sameRut(item.rut, person.rut) ? updated : item)),
+      );
+      notify.success(nextActivo ? 'Usuario activado con éxito' : 'Usuario bloqueado con éxito');
+    } catch (err) {
+      notify.error(err?.message || 'No se pudo actualizar el estado');
     }
-    updatePerson(person.rut, { activo: nextActivo });
-    notify.success(nextActivo ? 'Usuario activado con éxito' : 'Usuario bloqueado con éxito');
   }
 
   async function confirmDelete() {
     if (!pendingDelete) return;
-    console.log({ tipo: 'eliminar_usuario', rut: pendingDelete.rut });
-    try {
-      await api(`/api/admin/usuarios/${encodeURIComponent(pendingDelete.rut)}`, {
-        method: 'DELETE',
-      });
-    } catch (err) {
-      if (err?.status) {
-        notify.error(err.message || 'No se pudo eliminar el usuario');
-        setPendingDelete(null);
-        return;
-      }
-    }
-    const err = removePerson(pendingDelete.rut);
-    if (err) {
-      notify.error(err);
+    if (currentUser && sameRut(pendingDelete.rut, currentUser.rut)) {
+      notify.error('No puedes eliminar la cuenta con la que iniciaste sesión');
       setPendingDelete(null);
       return;
     }
-    notify.success('Usuario eliminado con éxito');
-    setPendingDelete(null);
+    console.log({ tipo: 'eliminar_usuario', rut: pendingDelete.rut });
+    try {
+      const res = await api(`/api/admin/usuarios/${encodeURIComponent(pendingDelete.rut)}`, {
+        method: 'DELETE',
+      });
+      if (!res) {
+        notify.error('No se pudo conectar con el servidor para eliminar el usuario');
+        setPendingDelete(null);
+        return;
+      }
+      setUsers((current) => current.filter((item) => !sameRut(item.rut, pendingDelete.rut)));
+      notify.success('Usuario eliminado con éxito');
+      setPendingDelete(null);
+    } catch (err) {
+      notify.error(err?.message || 'No se pudo eliminar el usuario');
+      setPendingDelete(null);
+    }
   }
 
   return (

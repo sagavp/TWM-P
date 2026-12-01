@@ -5,7 +5,8 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Enbu.Api.Migrations;
 
 /// <summary>
-/// Migración inicial del esquema PostgreSQL del Marketplace Enbu (28 tablas normalizadas).
+/// Migración inicial parcial con las 3 tablas base (region, categoria y usuario).
+/// El esquema completo de 28 tablas normalizadas se inicializa mediante el script SQL del proyecto (create_tables.txt / ENTREGA_Script_SQL (1).txt) y se complementa al iniciar con DatabaseSeeder.
 /// </summary>
 public partial class InitialCreate : Migration
 {

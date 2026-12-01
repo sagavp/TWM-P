@@ -11,6 +11,7 @@ import RadioGroup from '@mui/material/RadioGroup';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import { useCategoryTree } from '../../../../context/Categories/Categories';
+import { publicCategoryTree } from '../../../../utils/categoryTree/categoryTree';
 
 function findNode(nodes, id) {
   for (const node of nodes) {
@@ -30,8 +31,10 @@ function flatten(node, trail = []) {
 }
 
 function categoryOptions(tree, tipo) {
-  const branch = findNode(tree, tipo === 'servicio' ? 'servicios' : 'productos');
-  return (branch?.children || []).flatMap((child) => flatten(child));
+  const cleanTree = publicCategoryTree(tree);
+  const branch = findNode(cleanTree, tipo === 'servicio' ? 'servicios' : 'productos');
+  const roots = branch ? branch.children || [] : cleanTree;
+  return roots.flatMap((child) => flatten(child));
 }
 
 function toForm(listing) {

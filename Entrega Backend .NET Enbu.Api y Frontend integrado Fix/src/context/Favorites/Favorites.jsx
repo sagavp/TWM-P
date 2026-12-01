@@ -1,10 +1,33 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { api } from '../../services/api/api';
+import { PeopleContext } from '../People/People';
 
 const FavoritesContext = createContext(null);
 
 export function FavoritesProvider({ children, initialIds = [] }) {
   const [ids, setIds] = useState(initialIds);
+  const people = useContext(PeopleContext);
+
+  const refresh = useCallback(async () => {
+    if (import.meta.env.MODE === 'test') return;
+    const token = localStorage.getItem('enbu_token');
+    if (!token) {
+      setIds([]);
+      return;
+    }
+    try {
+      const rows = await api('/api/favoritos');
+      if (Array.isArray(rows)) {
+        setIds(rows.map((item) => item.id).filter(Boolean));
+      }
+    } catch {
+      // ignore load errors when unauthenticated
+    }
+  }, []);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh, people?.currentUser?.rut]);
 
   function toggle(product) {
     const saved = !ids.includes(product.id);
@@ -19,7 +42,7 @@ export function FavoritesProvider({ children, initialIds = [] }) {
   }
 
   return (
-    <FavoritesContext.Provider value={{ ids, toggle, has: (id) => ids.includes(id) }}>
+    <FavoritesContext.Provider value={{ ids, toggle, refresh, has: (id) => ids.includes(id) }}>
       {children}
     </FavoritesContext.Provider>
   );

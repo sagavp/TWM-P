@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -19,10 +19,8 @@ import AccountSidebar from '../../components/organisms/AccountSidebar/AccountSid
 import StoreHeader from '../../components/organisms/StoreHeader/StoreHeader';
 import CategoryMenu from '../Catalog/components/CategoryMenu/CategoryMenu';
 import { useNotify } from '../../context/Notification/Notification';
-import { ShopContext } from '../../context/Shop/Shop';
 import { api } from '../../services/api/api';
 import TrackingDialog from './components/TrackingDialog/TrackingDialog';
-import { purchases } from './data/purchases';
 
 const headerCellSx = { fontWeight: 700, color: 'primary.contrastText', bgcolor: 'primary.main' };
 
@@ -64,25 +62,19 @@ export default function Purchases() {
   const [infoOrder, setInfoOrder] = useState(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const [tracking, setTracking] = useState(null);
-  const shop = useContext(ShopContext);
   const notify = useNotify();
-  const [localPurchases, setLocalPurchases] = useState(purchases);
-  const [remotePurchases, setRemotePurchases] = useState([]);
+  const [list, setList] = useState([]);
 
   useEffect(() => {
     api('/api/compras')
       .then((rows) => {
-        if (Array.isArray(rows) && rows.length) setRemotePurchases(rows);
+        setList(Array.isArray(rows) ? rows : []);
       })
-      .catch(() => {});
+      .catch((err) => {
+        setList([]);
+        notify.error(err?.message || 'No se pudieron cargar tus compras');
+      });
   }, []);
-
-  const baseList = shop ? shop.purchases : localPurchases;
-  const list = useMemo(() => {
-    if (!remotePurchases.length) return baseList;
-    const seen = new Set(remotePurchases.map((item) => String(item.numero)));
-    return [...remotePurchases, ...baseList.filter((item) => !seen.has(String(item.numero)))];
-  }, [baseList, remotePurchases]);
 
   const visible = useMemo(() => {
     const text = orderQuery.trim().toLowerCase();
@@ -105,35 +97,32 @@ export default function Purchases() {
     setInfoOpen(true);
   }
 
-  function cancel(order) {
+  async function cancel(order) {
     if (order.estadoTransaccion !== 'Pendiente') return;
     console.log({ tipo: 'cancelacion', orden: order.numero, estado: 'Cancelada' });
     const prevEstado = order.estado;
     const prevTransaccion = order.estadoTransaccion;
-    const markCancelled = (list) =>
-      list.map((item) =>
+    const markCancelled = (current) =>
+      current.map((item) =>
         item.numero === order.numero ? { ...item, estado: 'Cancelada', estadoTransaccion: 'Cancelada' } : item,
       );
-    setRemotePurchases(markCancelled);
-    if (shop) shop.cancelPurchase(order.numero);
-    else setLocalPurchases(markCancelled);
+    const revert = (current) =>
+      current.map((item) =>
+        item.numero === order.numero ? { ...item, estado: prevEstado, estadoTransaccion: prevTransaccion } : item,
+      );
+    setList(markCancelled);
 
-    if (/^\d+$/.test(String(order.numero))) {
-      api(`/api/compras/${order.numero}/cancelar`, { method: 'PUT' })
-        .then(() => {
-          notify.success(`Orden #${order.numero} cancelada`);
-        })
-        .catch((err) => {
-          const revert = (list) =>
-            list.map((item) =>
-              item.numero === order.numero ? { ...item, estado: prevEstado, estadoTransaccion: prevTransaccion } : item,
-            );
-          setRemotePurchases(revert);
-          if (!shop) setLocalPurchases(revert);
-          notify.error(err?.message || 'No se pudo cancelar la orden');
-        });
-    } else {
+    try {
+      const res = await api(`/api/compras/${encodeURIComponent(order.numero)}/cancelar`, { method: 'PUT' });
+      if (!res) {
+        setList(revert);
+        notify.error('No se pudo conectar con el servidor para cancelar la orden');
+        return;
+      }
       notify.success(`Orden #${order.numero} cancelada`);
+    } catch (err) {
+      setList(revert);
+      notify.error(err?.message || 'No se pudo cancelar la orden');
     }
   }
 

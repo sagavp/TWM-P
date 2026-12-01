@@ -38,19 +38,6 @@ export default function LoginForm() {
   const rutError = rutEmpty || Boolean(rutFormat);
   const passwordError = submitted && password.trim() === '';
 
-  async function loginLocally(trimmedRut) {
-    if (people?.login) {
-      const localError = await people.login(trimmedRut, password, role);
-      if (localError) {
-        setAuthError(localError);
-        notify.error(localError);
-        return;
-      }
-    }
-    notify.success('Inicio de sesión exitoso');
-    navigate(role === 'administrador' ? '/admin' : role === 'emprendedor' ? '/gestion' : '/catalogo');
-  }
-
   async function handleSubmit(event) {
     event.preventDefault();
     const trimmedRut = rut.trim();
@@ -66,23 +53,20 @@ export default function LoginForm() {
         method: 'POST',
         body: JSON.stringify({ rut: trimmedRut, password, role }),
       });
-      if (session?.token) {
-        localStorage.setItem('enbu_token', session.token);
-        people?.startSession?.(session.rut || trimmedRut, role, session);
-        notify.success('Inicio de sesión exitoso');
-        navigate(role === 'administrador' ? '/admin' : role === 'emprendedor' ? '/gestion' : '/catalogo');
-        return;
-      }
-      await loginLocally(trimmedRut);
-    } catch (err) {
-      if (err?.status === 400 || err?.status === 401 || err?.status === 403) {
-        const msg = err.message || 'El RUT o la contraseña no coinciden';
+      if (!session?.token) {
+        const msg = 'No se pudo conectar con el servidor de autenticación. Verifica que la API esté activa e inténtalo nuevamente.';
         setAuthError(msg);
         notify.error(msg);
         return;
       }
-      // Si el backend aún no tiene la base de datos conectada, iniciamos sesión en memoria.
-      await loginLocally(trimmedRut);
+      localStorage.setItem('enbu_token', session.token);
+      people?.startSession?.(session.rut || trimmedRut, role, session);
+      notify.success('Inicio de sesión exitoso');
+      navigate(role === 'administrador' ? '/admin' : role === 'emprendedor' ? '/gestion' : '/catalogo');
+    } catch (err) {
+      const msg = err?.message || 'No se pudo iniciar sesión. Verifica tus credenciales o la conexión con el servidor.';
+      setAuthError(msg);
+      notify.error(msg);
     }
   }
 

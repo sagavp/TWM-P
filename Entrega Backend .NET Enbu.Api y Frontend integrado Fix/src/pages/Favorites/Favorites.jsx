@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
@@ -6,16 +6,30 @@ import StarBorder from '@mui/icons-material/StarBorder';
 import AccountSidebar from '../../components/organisms/AccountSidebar/AccountSidebar';
 import StoreHeader from '../../components/organisms/StoreHeader/StoreHeader';
 import { useFavorites } from '../../context/Favorites/Favorites';
+import { api } from '../../services/api/api';
 import CategoryMenu from '../Catalog/components/CategoryMenu/CategoryMenu';
 import ProductCard from '../Catalog/components/ProductCard/ProductCard';
-import { products } from '../Catalog/data/products';
+import { toStoreProduct } from '../Catalog/data/remoteProducts';
 
 export default function Favorites() {
   const navigate = useNavigate();
-  const { ids, has, toggle } = useFavorites();
+  const { ids, has, toggle, refresh } = useFavorites();
   const [catalogQuery, setCatalogQuery] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
-  const saved = useMemo(() => products.filter((product) => ids.includes(product.id)), [ids]);
+  const [catalogProducts, setCatalogProducts] = useState([]);
+
+  useEffect(() => {
+    refresh?.();
+    api('/api/productos')
+      .then((rows) => {
+        setCatalogProducts(Array.isArray(rows) ? rows.map(toStoreProduct).filter((p) => p.name) : []);
+      })
+      .catch(() => {
+        setCatalogProducts([]);
+      });
+  }, [refresh]);
+
+  const saved = useMemo(() => catalogProducts.filter((product) => ids.includes(product.id)), [catalogProducts, ids]);
 
   function searchCatalog() {
     const text = catalogQuery.trim();

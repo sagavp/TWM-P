@@ -1,3 +1,4 @@
+using Enbu.Api.Services;
 using Npgsql;
 
 namespace Enbu.Api.Seeds;
@@ -17,6 +18,7 @@ public static class DatabaseSeeder
         await ExecuteAsync(conn, @"ALTER TABLE empresa ALTER COLUMN sitio_web TYPE varchar(60)");
         await ExecuteAsync(conn, @"ALTER TABLE compra ADD COLUMN IF NOT EXISTS estado_compra VARCHAR(30)");
         await ExecuteAsync(conn, @"ALTER TABLE cotizacion ADD COLUMN IF NOT EXISTS detalle_json TEXT");
+        await ExecuteAsync(conn, @"ALTER TABLE cotizacion ADD COLUMN IF NOT EXISTS usuario_rut VARCHAR(12) REFERENCES usuario(rut) ON DELETE SET NULL");
         await ExecuteAsync(conn, @"
             DO $$
             BEGIN
@@ -30,32 +32,41 @@ public static class DatabaseSeeder
               END IF;
             END $$;");
 
-        var regions = new (int Id, string Nombre, string Provincia, string[] Comunas)[]
+        bool hasComunas;
+        await using (var chkComuna = new NpgsqlCommand("SELECT 1 FROM comuna LIMIT 1", conn))
         {
-            (1, "Metropolitana de Santiago", "Santiago", new[] { "Santiago", "Providencia", "Maipú", "Ñuñoa" }),
-            (2, "Valparaíso", "Valparaíso", new[] { "Valparaíso", "Viña Del Mar" }),
-            (3, "Ñuble", "Diguillín", new[] { "Chillán", "San Carlos" }),
-            (4, "Biobío", "Concepción", new[] { "Concepción", "Talcahuano" }),
-        };
+            hasComunas = await chkComuna.ExecuteScalarAsync() != null;
+        }
 
-        var comunaId = 1;
-        foreach (var r in regions)
+        if (!hasComunas)
         {
-            await ExecuteAsync(conn,
-                "INSERT INTO region (id_region, nombre, superficie) VALUES (@id, @n, 15000) ON CONFLICT (id_region) DO NOTHING",
-                ("id", r.Id), ("n", r.Nombre));
-            await ExecuteAsync(conn,
-                "INSERT INTO provincia (id_provincia, nombre, superficie, region_id) VALUES (@id, @p, 5000, @id) ON CONFLICT (id_provincia) DO NOTHING",
-                ("id", r.Id), ("p", r.Provincia));
-            foreach (var c in r.Comunas)
+            var regions = new (int Id, string Nombre, string Provincia, string[] Comunas)[]
+            {
+                (1, "Metropolitana de Santiago", "Santiago", new[] { "Santiago", "Providencia", "Maipú", "Ñuñoa" }),
+                (2, "Valparaíso", "Valparaíso", new[] { "Valparaíso", "Viña Del Mar" }),
+                (3, "Ñuble", "Diguillín", new[] { "Chillán", "San Carlos" }),
+                (4, "Biobío", "Concepción", new[] { "Concepción", "Talcahuano" }),
+            };
+
+            var comunaId = 1;
+            foreach (var r in regions)
             {
                 await ExecuteAsync(conn,
-                    @"INSERT INTO comuna (id_comuna, nombre, superficie, provincia_id)
-                      SELECT @cid, @cn, 300, @pid
-                      WHERE NOT EXISTS (SELECT 1 FROM comuna WHERE lower(nombre) = lower(@cn))
-                      ON CONFLICT (id_comuna) DO NOTHING",
-                    ("cid", comunaId), ("cn", c), ("pid", r.Id));
-                comunaId++;
+                    "INSERT INTO region (id_region, nombre, superficie) VALUES (@id, @n, 15000) ON CONFLICT (id_region) DO NOTHING",
+                    ("id", r.Id), ("n", r.Nombre));
+                await ExecuteAsync(conn,
+                    "INSERT INTO provincia (id_provincia, nombre, superficie, region_id) VALUES (@id, @p, 5000, @id) ON CONFLICT (id_provincia) DO NOTHING",
+                    ("id", r.Id), ("p", r.Provincia));
+                foreach (var c in r.Comunas)
+                {
+                    await ExecuteAsync(conn,
+                        @"INSERT INTO comuna (id_comuna, nombre, superficie, provincia_id)
+                          SELECT @cid, @cn, 300, @pid
+                          WHERE NOT EXISTS (SELECT 1 FROM comuna WHERE lower(nombre) = lower(@cn))
+                          ON CONFLICT (id_comuna) DO NOTHING",
+                        ("cid", comunaId), ("cn", c), ("pid", r.Id));
+                    comunaId++;
+                }
             }
         }
 
@@ -218,11 +229,12 @@ public static class DatabaseSeeder
                 {
                     await using var maxPostalCmd = new NpgsqlCommand("SELECT COALESCE(MAX(c_postal), 0) + 1 FROM direccion", conn);
                     var empPostal = Convert.ToInt32(await maxPostalCmd.ExecuteScalarAsync());
+                    var empComunaId = await ResolveDefaultComunaIdAsync(conn);
                     await ExecuteAsync(conn,
                         @"INSERT INTO direccion (c_postal, numero, calle, comuna_id, usuario_id)
-                          VALUES (@p, 1234, 'Av Providencia', 1, '15.234.567-4')
+                          VALUES (@p, 1234, 'Av Providencia', @cid, '15.234.567-4')
                           ON CONFLICT (c_postal) DO NOTHING",
-                        ("p", empPostal));
+                        ("p", empPostal), ("cid", empComunaId));
                     await ExecuteAsync(conn,
                         @"INSERT INTO empresa (rut_empresa, razon_social, giro, sitio_web, telefono_id, direccion_id)
                           VALUES ('76.543.210-K', 'Taller Andino', 'Productos Servicios', 'https://tallerandino.cl', 933333333, @p)
@@ -235,6 +247,28 @@ public static class DatabaseSeeder
                 }
             }
         }
+    }
+
+    private static async Task<int> ResolveDefaultComunaIdAsync(NpgsqlConnection conn)
+    {
+        await using (var cmd = new NpgsqlCommand(
+            @"SELECT id_comuna
+              FROM comuna
+              ORDER BY
+                  CASE
+                      WHEN lower(nombre) = 'providencia' THEN 0
+                      WHEN lower(nombre) = 'santiago' THEN 1
+                      ELSE 2
+                  END,
+                  id_comuna
+              LIMIT 1", conn))
+        {
+            var found = await cmd.ExecuteScalarAsync();
+            if (found != null && found != DBNull.Value)
+                return Convert.ToInt32(found);
+        }
+
+        return await DbService.ResolveComunaIdAsync(conn, "Providencia", "Metropolitana");
     }
 
     private static async Task ExecuteAsync(NpgsqlConnection conn, string sql, params (string Name, object Value)[] parameters)

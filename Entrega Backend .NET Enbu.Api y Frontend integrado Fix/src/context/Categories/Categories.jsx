@@ -1,12 +1,12 @@
 import { createContext, useContext, useMemo, useState } from 'react';
 import { categoryTree as seedTree } from '../../pages/Catalog/data/categories';
 import {
-  activeTree,
   collectIds,
   findNode,
   findParentId,
   insertNode,
   patchNode,
+  publicCategoryTree,
   removeNode,
   slugify,
 } from '../../utils/categoryTree/categoryTree';
@@ -26,7 +26,7 @@ function sameLabel(a, b) {
 
 export function CategoriesProvider({ children, initialTree = seedTree }) {
   const [tree, setTree] = useState(initialTree);
-  const visible = useMemo(() => activeTree(tree), [tree]);
+  const visible = useMemo(() => publicCategoryTree(tree), [tree]);
 
   function addCategory({ label, descripcion = '', parentId = null, activa = true, dbId = null }) {
     const name = String(label || '').trim();
@@ -98,8 +98,8 @@ export function useCategories() {
   return value;
 }
 
-// Árbol que ven los clientes (solo categorías activas). Sin proveedor usa el árbol base.
+// Árbol que ven los clientes (solo categorías activas y públicas). Sin proveedor usa el árbol base filtrado.
 export function useCategoryTree() {
   const value = useContext(CategoriesContext);
-  return value ? value.visibleTree : seedTree;
+  return value ? value.visibleTree : publicCategoryTree(seedTree);
 }

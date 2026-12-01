@@ -23,61 +23,76 @@ import { ROOT_IDS, useCategories } from '../../context/Categories/Categories';
 import { useNotify } from '../../context/Notification/Notification';
 import { api } from '../../services/api/api';
 import { flattenTree } from '../../utils/categoryTree/categoryTree';
-import { products } from '../Catalog/data/products';
-import { listings } from '../Management/data/listings';
 import CategoryDialog from './components/CategoryDialog/CategoryDialog';
 
-function buildProductCountMap() {
-  const counts = new Map();
-  const seen = new Set();
-  for (const item of products) {
-    seen.add(item.name.toLowerCase());
-    counts.set(item.categoryId, (counts.get(item.categoryId) || 0) + 1);
+function buildCategoryTree(rows) {
+  if (!Array.isArray(rows)) return [];
+  const byId = new Map();
+  for (const row of rows) {
+    if (!row?.nombre) continue;
+    const id = String(row.id);
+    byId.set(id, {
+      id,
+      dbId: row.id,
+      label: row.nombre,
+      descripcion: row.descripcion || '',
+      activa: row.activa !== false,
+      parentId: row.padreId != null ? String(row.padreId) : null,
+      children: [],
+    });
   }
-  for (const item of listings) {
-    if (seen.has(item.nombre.toLowerCase())) continue;
-    counts.set(item.categoriaId, (counts.get(item.categoriaId) || 0) + 1);
+  const roots = [];
+  for (const node of byId.values()) {
+    if (node.parentId && byId.has(node.parentId)) {
+      byId.get(node.parentId).children.push(node);
+    } else {
+      roots.push(node);
+    }
+  }
+  return roots;
+}
+
+function buildProductCountMap(rows) {
+  const counts = new Map();
+  if (!Array.isArray(rows)) return counts;
+  for (const item of rows) {
+    if (item?.categoriaId == null) continue;
+    const key = String(item.categoriaId);
+    counts.set(key, (counts.get(key) || 0) + 1);
   }
   return counts;
 }
 
-const productCounts = buildProductCountMap();
-
 export default function AdminCategories() {
-  const { tree, addCategory, updateCategory, removeCategory } = useCategories();
+  const { setTree } = useCategories();
   const notify = useNotify();
+  const [localTree, setLocalTree] = useState([]);
+  const [productCounts, setProductCounts] = useState(() => new Map());
   const [query, setQuery] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [draft, setDraft] = useState(null);
-  const [defaultParentId, setDefaultParentId] = useState('productos');
+  const [defaultParentId, setDefaultParentId] = useState('');
   const [pendingDelete, setPendingDelete] = useState(null);
 
+  async function loadData() {
+    try {
+      const [catRows, prodRows] = await Promise.all([api('/api/categorias'), api('/api/productos')]);
+      const nextTree = buildCategoryTree(catRows);
+      setLocalTree(nextTree);
+      setTree(nextTree);
+      setProductCounts(buildProductCountMap(prodRows));
+    } catch (err) {
+      setLocalTree([]);
+      setProductCounts(new Map());
+      notify.error(err?.message || 'No se pudieron cargar las categorías');
+    }
+  }
+
   useEffect(() => {
-    api('/api/categorias')
-      .then((rows) => {
-        if (!Array.isArray(rows)) return;
-        for (const row of rows) {
-          if (!row?.nombre) continue;
-          const exists = flattenTree(tree).find(
-            (n) => n.label.toLowerCase() === String(row.nombre).toLowerCase(),
-          );
-          if (exists && !exists.dbId) {
-            updateCategory(exists.id, { ...exists, dbId: row.id });
-          } else if (!exists) {
-            addCategory({
-              label: row.nombre,
-              descripcion: row.descripcion || '',
-              parentId: 'productos',
-              activa: row.activa ?? true,
-              dbId: row.id,
-            });
-          }
-        }
-      })
-      .catch(() => {});
+    loadData();
   }, []);
 
-  const flat = useMemo(() => flattenTree(tree), [tree]);
+  const flat = useMemo(() => flattenTree(localTree), [localTree]);
 
   const visible = useMemo(() => {
     const text = query.trim().toLowerCase();
@@ -90,51 +105,46 @@ export default function AdminCategories() {
     );
   }, [flat, query]);
 
-  function handleSave(payload, isEditing) {
-    if (isEditing) {
-      if (draft?.dbId) {
-        api(`/api/categorias/${draft.dbId}`, {
+  async function handleSave(payload, isEditing) {
+    const apiBody = {
+      nombre: payload.label,
+      descripcion: payload.descripcion,
+      activa: payload.activa,
+      padreId: payload.parentId ? Number(payload.parentId) : null,
+    };
+
+    try {
+      if (isEditing) {
+        const targetId = draft?.dbId ?? payload.id;
+        const res = await api(`/api/categorias/${targetId}`, {
           method: 'PUT',
-          body: JSON.stringify({
-            nombre: payload.label,
-            descripcion: payload.descripcion,
-            activa: payload.activa,
-          }),
-        }).catch(() => {});
+          body: JSON.stringify(apiBody),
+        });
+        if (!res) {
+          notify.error('No se pudo conectar con el servidor para actualizar la categoría');
+          return;
+        }
+        notify.success('Categoría actualizada con éxito');
+      } else {
+        const res = await api('/api/categorias', {
+          method: 'POST',
+          body: JSON.stringify(apiBody),
+        });
+        if (!res) {
+          notify.error('No se pudo conectar con el servidor para crear la categoría');
+          return;
+        }
+        notify.success('Categoría creada con éxito');
       }
-      const result = updateCategory(payload.id, payload);
-      if (result.error) {
-        notify.error(result.error);
-        return;
-      }
-      notify.success('Categoría actualizada con éxito');
-    } else {
-      const result = addCategory(payload);
-      if (result.error) {
-        notify.error(result.error);
-        return;
-      }
-      api('/api/categorias', {
-        method: 'POST',
-        body: JSON.stringify({
-          nombre: payload.label,
-          descripcion: payload.descripcion,
-          activa: payload.activa,
-        }),
-      })
-        .then((created) => {
-          if (created?.id && result.node?.id) {
-            updateCategory(result.node.id, { ...payload, dbId: created.id });
-          }
-        })
-        .catch(() => {});
-      notify.success('Categoría creada con éxito');
+      await loadData();
+      setDialogOpen(false);
+      setDraft(null);
+    } catch (err) {
+      notify.error(err?.message || 'No se pudo guardar la categoría');
     }
-    setDialogOpen(false);
-    setDraft(null);
   }
 
-  function confirmDelete() {
+  async function confirmDelete() {
     if (!pendingDelete) return;
     const itemCount = productCounts.get(pendingDelete.id) || 0;
     if (itemCount > 0) {
@@ -143,17 +153,21 @@ export default function AdminCategories() {
       return;
     }
     console.log({ tipo: 'eliminar_categoria', id: pendingDelete.id, label: pendingDelete.label });
-    if (pendingDelete.dbId) {
-      api(`/api/categorias/${pendingDelete.dbId}`, { method: 'DELETE' }).catch(() => {});
-    }
-    const result = removeCategory(pendingDelete.id);
-    if (result.error) {
-      notify.error(result.error);
+    try {
+      const targetId = pendingDelete.dbId ?? pendingDelete.id;
+      const res = await api(`/api/categorias/${targetId}`, { method: 'DELETE' });
+      if (!res) {
+        notify.error('No se pudo conectar con el servidor para eliminar la categoría');
+        setPendingDelete(null);
+        return;
+      }
+      await loadData();
+      notify.success('Categoría eliminada con éxito');
       setPendingDelete(null);
-      return;
+    } catch (err) {
+      notify.error(err?.message || 'No se pudo eliminar la categoría');
+      setPendingDelete(null);
     }
-    notify.success('Categoría eliminada con éxito');
-    setPendingDelete(null);
   }
 
   return (
@@ -165,7 +179,7 @@ export default function AdminCategories() {
           startIcon={<Add />}
           onClick={() => {
             setDraft(null);
-            setDefaultParentId('productos');
+            setDefaultParentId('');
             setDialogOpen(true);
           }}
         >
@@ -269,7 +283,7 @@ export default function AdminCategories() {
 
       <CategoryDialog
         open={dialogOpen}
-        tree={tree}
+        tree={localTree}
         category={draft}
         defaultParentId={defaultParentId}
         onClose={() => {

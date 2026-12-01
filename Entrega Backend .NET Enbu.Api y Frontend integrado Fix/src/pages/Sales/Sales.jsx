@@ -20,7 +20,6 @@ import { useNotify } from '../../context/Notification/Notification';
 import { ShopContext, transaccionDe } from '../../context/Shop/Shop';
 import { api } from '../../services/api/api';
 import CategoryMenu from '../Catalog/components/CategoryMenu/CategoryMenu';
-import { orders } from './data/orders';
 
 const headerCellSx = { fontWeight: 700, color: 'primary.contrastText', bgcolor: 'primary.main' };
 
@@ -59,33 +58,18 @@ export default function Sales() {
   const [eventText, setEventText] = useState('');
   const shop = useContext(ShopContext);
   const notify = useNotify();
-  const [localOrders, setLocalOrders] = useState(() =>
-    orders.map((order) => ({ ...order, estadoTransaccion: transaccionDe(order.estado) })),
-  );
-  const [remoteSales, setRemoteSales] = useState([]);
+  const [source, setSource] = useState([]);
 
   useEffect(() => {
     api('/api/compras/ventas')
       .then((rows) => {
-        if (Array.isArray(rows) && rows.length) setRemoteSales(rows);
+        setSource(Array.isArray(rows) ? rows : []);
       })
-      .catch(() => {});
+      .catch((err) => {
+        setSource([]);
+        notify.error(err?.message || 'No se pudieron cargar las ventas');
+      });
   }, []);
-
-  const baseSource = shop
-    ? [
-        ...shop.sales,
-        ...shop.purchases
-          .filter((order) => order.vendedor === 'Taller Andino')
-          .map((order) => ({ ...order, comprador: 'Cliente' })),
-      ]
-    : localOrders;
-  const source = useMemo(() => {
-    if (!remoteSales.length) return baseSource;
-    const seen = new Set(remoteSales.map((item) => String(item.numero)));
-    return [...remoteSales, ...baseSource.filter((item) => !seen.has(String(item.numero)))];
-  }, [remoteSales, baseSource]);
-  const remoteNums = useMemo(() => new Set(remoteSales.map((item) => String(item.numero))), [remoteSales]);
 
   const visible = useMemo(() => {
     const text = orderQuery.trim().toLowerCase();
@@ -111,38 +95,34 @@ export default function Sales() {
     setInfoOpen(true);
   }
 
-  function advance(order) {
+  async function advance(order) {
     if (order.estado === 'Entregado' || order.estado === 'Cancelada') return;
     const nextState = order.estado === 'Recibido' ? 'En Preparación' : order.estado === 'En Preparación' ? 'Enviado' : 'Entregado';
     console.log({ tipo: 'estado', orden: order.numero, estado: order.estado });
-    if (remoteNums.has(String(order.numero))) {
-      api(`/api/compras/${encodeURIComponent(order.numero)}/estado`, {
+    try {
+      const res = await api(`/api/compras/${encodeURIComponent(order.numero)}/estado`, {
         method: 'PUT',
         body: JSON.stringify({ estado: nextState }),
-      }).catch((err) => notify.error(err?.message || 'No se pudo actualizar el estado'));
-      setRemoteSales((current) =>
+      });
+      if (!res) {
+        notify.error('No se pudo conectar con el servidor para actualizar el estado');
+        return;
+      }
+      setSource((current) =>
         current.map((item) =>
           String(item.numero) === String(order.numero)
-            ? { ...item, estado: nextState, estadoTransaccion: transaccionDe(nextState) }
+            ? { ...item, estado: res.estado || nextState, estadoTransaccion: transaccionDe(res.estado || nextState) }
             : item,
         ),
       );
+      notify.success('Estado de venta actualizado con éxito');
+      setInfoOpen(false);
+    } catch (err) {
+      notify.error(err?.message || 'No se pudo actualizar el estado');
     }
-    if (shop) shop.advanceSale(order.numero);
-    else {
-      setLocalOrders((current) =>
-        current.map((item) => {
-          if (item.numero !== order.numero) return item;
-          const estado = item.estado === 'Recibido' ? 'En Preparación' : item.estado === 'En Preparación' ? 'Enviado' : 'Entregado';
-          return { ...item, estado, estadoTransaccion: transaccionDe(estado) };
-        }),
-      );
-    }
-    notify.success('Estado de venta actualizado con éxito');
-    setInfoOpen(false);
   }
 
-  function saveTracking(order) {
+  async function saveTracking(order) {
     const seguimiento = {
       numero: trackingNumber.trim() || order.seguimiento?.numero || order.numero,
       courier: courier.trim() || order.seguimiento?.courier || 'Starken',
@@ -154,21 +134,26 @@ export default function Sales() {
       ],
     };
     console.log({ tipo: 'seguimiento', orden: order.numero, envio: seguimiento.numero, courier: seguimiento.courier });
-    if (remoteNums.has(String(order.numero))) {
-      api(`/api/compras/${encodeURIComponent(order.numero)}/estado`, {
+    try {
+      const res = await api(`/api/compras/${encodeURIComponent(order.numero)}/estado`, {
         method: 'PUT',
         body: JSON.stringify({ estado: order.estado, courier: seguimiento.courier }),
-      }).catch((err) => notify.error(err?.message || 'No se pudo guardar el seguimiento'));
-      setRemoteSales((current) =>
+      });
+      if (!res) {
+        notify.error('No se pudo conectar con el servidor para guardar el seguimiento');
+        return;
+      }
+      setSource((current) =>
         current.map((item) =>
           String(item.numero) === String(order.numero) ? { ...item, seguimiento } : item,
         ),
       );
+      setEventText('');
+      notify.success('Seguimiento de envío guardado con éxito');
+      setInfoOpen(false);
+    } catch (err) {
+      notify.error(err?.message || 'No se pudo guardar el seguimiento');
     }
-    shop?.updateTracking(order.numero, seguimiento);
-    setEventText('');
-    notify.success('Seguimiento de envío guardado con éxito');
-    setInfoOpen(false);
   }
 
   return (

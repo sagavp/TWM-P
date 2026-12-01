@@ -32,8 +32,7 @@ import {
   sanitizeLettersOnly,
 } from '../../utils/validators/validators';
 import CategoryMenu from '../Catalog/components/CategoryMenu/CategoryMenu';
-import { products } from '../Catalog/data/products';
-import { buildSeedQuotes } from './data/quotes';
+import { toStoreProduct } from '../Catalog/data/remoteProducts';
 import { exportQuotePdf } from './exportQuotePdf/exportQuotePdf';
 import {
   displayedUnitPrice,
@@ -54,18 +53,17 @@ function formatPrice(value) {
   return `$ ${Number(value).toLocaleString('es-CL')}`;
 }
 
-function productById(id) {
-  return products.find((product) => product.id === id);
-}
-
 export default function Quotes() {
   const today = formatIso(new Date());
   const nextKey = useRef(10);
   const categoryTree = useCategoryTree();
   const notify = useNotify();
-  const [quotes, setQuotes] = useState(() =>
-    buildSeedQuotes().filter((quote) => !shouldDeleteQuote(quote.fecha, today)),
-  );
+  const [quotes, setQuotes] = useState([]);
+  const [catalogProducts, setCatalogProducts] = useState([]);
+
+  function productById(id) {
+    return catalogProducts.find((product) => product.id === id);
+  }
   const [query, setQuery] = useState('');
   const [categoryId, setCategoryId] = useState(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -87,28 +85,34 @@ export default function Quotes() {
 
     api('/api/cotizaciones')
       .then((rows) => {
-        if (!Array.isArray(rows) || !rows.length) return;
-        setQuotes((current) => {
-          const normalized = rows
-            .map((item) => ({
-              ...item,
-              estado: normalizeEstado(item.estado),
-              items: Array.isArray(item.items) ? item.items : [],
-              descuento: Number(item.descuento) || 0,
-              solicitudDescuento: item.solicitudDescuento || '',
-              notas: item.notas || '',
-            }))
-            .filter((item) => !shouldDeleteQuote(item.fecha, today));
-          const byId = new Map(normalized.map((item) => [item.id, item]));
-          const merged = current.map((item) => {
-            const remote = byId.get(item.id);
-            return remote && remote.items.length > 0 ? remote : item;
-          });
-          const seen = new Set(merged.map((item) => item.id));
-          return [...merged, ...normalized.filter((item) => !seen.has(item.id))];
-        });
+        if (!Array.isArray(rows)) {
+          setQuotes([]);
+          return;
+        }
+        const normalized = rows
+          .map((item) => ({
+            ...item,
+            estado: normalizeEstado(item.estado),
+            items: Array.isArray(item.items) ? item.items : [],
+            descuento: Number(item.descuento) || 0,
+            solicitudDescuento: item.solicitudDescuento || '',
+            notas: item.notas || '',
+          }))
+          .filter((item) => !shouldDeleteQuote(item.fecha, today));
+        setQuotes(normalized);
       })
-      .catch(() => {});
+      .catch((err) => {
+        setQuotes([]);
+        notify.error(err?.message || 'No se pudieron cargar las cotizaciones');
+      });
+
+    api('/api/productos')
+      .then((rows) => {
+        setCatalogProducts(Array.isArray(rows) ? rows.map(toStoreProduct).filter((p) => p.name) : []);
+      })
+      .catch(() => {
+        setCatalogProducts([]);
+      });
   }, [today]);
 
   const serviceIds = useMemo(
@@ -117,7 +121,7 @@ export default function Quotes() {
   );
 
   function isService(product) {
-    return serviceIds.has(product.categoryId);
+    return product.tipo === 'servicio' || serviceIds.has(product.categoryId);
   }
 
   function blankRow(tipo) {
@@ -172,7 +176,7 @@ export default function Quotes() {
   });
 
   function optionsFor(tipo) {
-    return products.filter((product) => {
+    return catalogProducts.filter((product) => {
       const kindOk = tipo === 'item' || (tipo === 'servicio' ? isService(product) : !isService(product));
       const categoryOk = !allowedCategories || allowedCategories.has(product.categoryId);
       return kindOk && categoryOk;
@@ -296,27 +300,27 @@ export default function Quotes() {
       notas: notas.trim(),
     };
     const tempId = id;
-    setQuotes((current) => {
-      if (editingId) return current.map((quote) => (quote.id === editingId ? stored : quote));
-      return [...current, stored];
-    });
     const req = editingId
       ? api(`/api/cotizaciones/${editingId}`, { method: 'PUT', body: JSON.stringify(payload) })
       : api('/api/cotizaciones', { method: 'POST', body: JSON.stringify(payload) });
     req
-      .then((created) => {
-        if (!editingId && created?.id != null) {
-          setQuotes((current) => {
-            const cleaned = current.filter((quote) => quote.id !== created.id || quote.id === tempId);
-            return cleaned.map((quote) => (quote.id === tempId ? { ...quote, id: created.id } : quote));
-          });
+      .then((saved) => {
+        if (!saved) {
+          notify.error('No se pudo conectar con el servidor para guardar la cotización');
+          return;
         }
+        const finalId = saved.id ?? tempId;
+        const nextQuote = { ...stored, id: finalId };
+        setQuotes((current) => {
+          if (editingId) return current.map((quote) => (quote.id === editingId ? nextQuote : quote));
+          return [nextQuote, ...current.filter((quote) => quote.id !== finalId)];
+        });
+        notify.success(editingId ? 'Cotización actualizada con éxito' : 'Cotización guardada con éxito');
+        resetForm();
       })
       .catch((err) => {
         notify.error(err?.message || 'No se pudo guardar la cotización en el servidor');
       });
-    notify.success(editingId ? 'Cotización actualizada con éxito' : 'Cotización guardada con éxito');
-    resetForm();
   }
 
   const summary = lines
@@ -631,12 +635,23 @@ export default function Quotes() {
           <Button
             variant="contained"
             sx={{ minHeight: 48 }}
-            onClick={() => {
-              setQuotes((current) => current.filter((quote) => quote.id !== pendingDelete.id));
-              api(`/api/cotizaciones/${pendingDelete.id}`, { method: 'DELETE' }).catch(() => {});
-              if (editingId === pendingDelete.id) resetForm();
-              notify.success('Cotización eliminada con éxito');
-              setDeleteOpen(false);
+            onClick={async () => {
+              const target = pendingDelete;
+              try {
+                const res = await api(`/api/cotizaciones/${target.id}`, { method: 'DELETE' });
+                if (!res) {
+                  notify.error('No se pudo conectar con el servidor para eliminar la cotización');
+                  setDeleteOpen(false);
+                  return;
+                }
+                setQuotes((current) => current.filter((quote) => quote.id !== target.id));
+                if (editingId === target.id) resetForm();
+                notify.success('Cotización eliminada con éxito');
+                setDeleteOpen(false);
+              } catch (err) {
+                notify.error(err?.message || 'No se pudo eliminar la cotización');
+                setDeleteOpen(false);
+              }
             }}
           >
             Eliminar

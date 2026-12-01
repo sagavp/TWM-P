@@ -1,5 +1,6 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import { api } from '../../services/api/api';
+import { PeopleContext } from '../People/People';
 
 const CartContext = createContext(null);
 
@@ -25,6 +26,22 @@ function copyLine(line) {
   return { ...line, colors: (line.colors || []).map((color) => ({ ...color })) };
 }
 
+function normalizeCartLine(line) {
+  return {
+    id: line.id || `${line.productId}|${line.talla || ''}|${line.color || ''}`,
+    productId: line.productId || '',
+    name: line.name || '',
+    unitPrice: Number(line.unitPrice) || 0,
+    quantity: Math.max(1, Number(line.quantity) || 1),
+    color: line.color || '',
+    talla: line.talla || '',
+    image: line.image || '',
+    vendedor: line.vendedor || '',
+    stock: line.stock ?? '',
+    colors: Array.isArray(line.colors) ? line.colors.map((color) => ({ ...color })) : [],
+  };
+}
+
 export function lineTotal(line) {
   return line.unitPrice * line.quantity;
 }
@@ -33,6 +50,21 @@ export function CartProvider({ children, initialLines }) {
   const [lines, setLines] = useState(() =>
     initialLines === undefined ? [] : initialLines.map(copyLine),
   );
+  const people = useContext(PeopleContext);
+
+  useEffect(() => {
+    if (initialLines !== undefined || import.meta.env.MODE === 'test') return;
+    const token = localStorage.getItem('enbu_token');
+    if (!token) {
+      setLines([]);
+      return;
+    }
+    api('/api/carrito')
+      .then((data) => {
+        setLines(Array.isArray(data?.items) ? data.items.map(normalizeCartLine) : []);
+      })
+      .catch(() => {});
+  }, [initialLines, people?.currentUser?.rut]);
 
   function add(item) {
     const sellers = lines.map((line) => line.vendedor).filter(Boolean);

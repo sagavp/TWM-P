@@ -1171,6 +1171,48 @@ public class CotizacionesController : ControllerBase
 
     public CotizacionesController(DbService db) => _db = db;
 
+    private async Task<IActionResult?> CheckOwnerOrAdminAsync(
+        NpgsqlConnection conn,
+        int id,
+        (string Rut, string Nombre, bool Admin, string[] Roles) user,
+        string accion)
+    {
+        string? ownerRut;
+        bool linkedInCotiza;
+        await using (var chk = new NpgsqlCommand(
+            @"SELECT c.usuario_rut,
+                     EXISTS (
+                         SELECT 1 FROM cotiza cz
+                         WHERE cz.cotizacion_id = c.num_cotizacion
+                           AND (
+                               replace(replace(upper(cz.cliente_id), '.', ''), '-', '') = replace(replace(upper(@r), '.', ''), '-', '')
+                               OR replace(replace(upper(cz.emprendedor_id), '.', ''), '-', '') = replace(replace(upper(@r), '.', ''), '-', '')
+                           )
+                     )
+              FROM cotizacion c
+              WHERE c.num_cotizacion = @id", conn))
+        {
+            chk.Parameters.AddWithValue("id", id);
+            chk.Parameters.AddWithValue("r", user.Rut);
+            await using var reader = await chk.ExecuteReaderAsync();
+            if (!await reader.ReadAsync())
+                return NotFound(ApiResponse<object?>.Fail("Cotización no encontrada."));
+            ownerRut = reader.IsDBNull(0) ? null : reader.GetString(0);
+            linkedInCotiza = reader.GetBoolean(1);
+        }
+
+        if (user.Admin)
+            return null;
+
+        var isOwner = (!string.IsNullOrWhiteSpace(ownerRut) &&
+                       string.Equals(Validators.FormatRut(ownerRut), Validators.FormatRut(user.Rut), StringComparison.OrdinalIgnoreCase))
+                      || linkedInCotiza;
+        if (!isOwner)
+            return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object?>.Fail($"No tienes permiso para {accion} esta cotización."));
+
+        return null;
+    }
+
     private static string NormalizeEstado(string? raw)
     {
         var s = (raw ?? "").Trim();
@@ -1315,10 +1357,11 @@ public class CotizacionesController : ControllerBase
             await using var conn = await _db.OpenConnectionAsync();
             var id = await DbService.NextIdAsync(conn, "cotizacion", "num_cotizacion");
             await using var cmd = new NpgsqlCommand(
-                "INSERT INTO cotizacion (num_cotizacion, fecha_solicitud, estado, detalle_json) VALUES (@id, CURRENT_DATE, @e, @dj)", conn);
+                "INSERT INTO cotizacion (num_cotizacion, fecha_solicitud, estado, detalle_json, usuario_rut) VALUES (@id, CURRENT_DATE, @e, @dj, @rut)", conn);
             cmd.Parameters.AddWithValue("id", id);
             cmd.Parameters.AddWithValue("e", estado);
             cmd.Parameters.AddWithValue("dj", detalleJson);
+            cmd.Parameters.AddWithValue("rut", user.Value.Rut);
             await cmd.ExecuteNonQueryAsync();
 
             return StatusCode(StatusCodes.Status201Created,
@@ -1347,6 +1390,9 @@ public class CotizacionesController : ControllerBase
             var detalleJson = ExtractDetalleJson(body, requireAnyDetailField: true);
 
             await using var conn = await _db.OpenConnectionAsync();
+            if (await CheckOwnerOrAdminAsync(conn, id, user.Value, "modificar") is { } authErr)
+                return authErr;
+
             await using var cmd = new NpgsqlCommand(
                 "UPDATE cotizacion SET estado = @e, detalle_json = COALESCE(@dj, detalle_json) WHERE num_cotizacion = @id", conn);
             cmd.Parameters.AddWithValue("id", id);
@@ -1375,6 +1421,9 @@ public class CotizacionesController : ControllerBase
         try
         {
             await using var conn = await _db.OpenConnectionAsync();
+            if (await CheckOwnerOrAdminAsync(conn, id, user.Value, "eliminar") is { } authErr)
+                return authErr;
+
             foreach (var sql in new[]
             {
                 "DELETE FROM cotiza_servicio WHERE cotizacion_id = @id",

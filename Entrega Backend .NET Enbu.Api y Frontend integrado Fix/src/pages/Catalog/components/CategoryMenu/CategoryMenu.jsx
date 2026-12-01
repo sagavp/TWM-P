@@ -10,6 +10,7 @@ import Typography from '@mui/material/Typography';
 import ExpandLess from '@mui/icons-material/ExpandLess';
 import ExpandMore from '@mui/icons-material/ExpandMore';
 import { useCategoryTree } from '../../../../context/Categories/Categories';
+import { publicCategoryTree } from '../../../../utils/categoryTree/categoryTree';
 
 function CategoryBranch({ nodes, depth, selectedId, onSelect }) {
   const [openIds, setOpenIds] = useState({});
@@ -49,7 +50,7 @@ function CategoryBranch({ nodes, depth, selectedId, onSelect }) {
 }
 
 export default function CategoryMenu({ open, selectedId, onClose, onSelect }) {
-  const categoryTree = useCategoryTree();
+  const categoryTree = publicCategoryTree(useCategoryTree());
   return (
     <Drawer anchor="left" open={open} onClose={onClose}>
       <Box sx={{ width: 340, pt: 2 }} role="presentation">

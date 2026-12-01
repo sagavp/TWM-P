@@ -1,17 +1,26 @@
-import { useContext, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import StoreHeader from '../../components/organisms/StoreHeader/StoreHeader';
-import { ShopContext } from '../../context/Shop/Shop';
+import { api } from '../../services/api/api';
 import CategoryMenu from '../Catalog/components/CategoryMenu/CategoryMenu';
 
 export default function Inbox() {
   const navigate = useNavigate();
-  const shop = useContext(ShopContext);
   const [catalogQuery, setCatalogQuery] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
-  const messages = shop?.messages ?? [];
+  const [messages, setMessages] = useState([]);
+
+  useEffect(() => {
+    api('/api/mensajes')
+      .then((rows) => {
+        setMessages(Array.isArray(rows) ? rows : []);
+      })
+      .catch(() => {
+        setMessages([]);
+      });
+  }, []);
 
   function searchCatalog() {
     const text = catalogQuery.trim();

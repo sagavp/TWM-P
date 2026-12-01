@@ -12,10 +12,7 @@ import ProductCard from './components/ProductCard/ProductCard';
 import { useCategoryTree } from '../../context/Categories/Categories';
 import { ShopContext } from '../../context/Shop/Shop';
 import { api } from '../../services/api/api';
-import { offerForName, todayIso } from '../../utils/offers/offers';
-import { listings } from '../Management/data/listings';
-import { products } from './data/products';
-import { mergeCatalog } from './data/remoteProducts';
+import { toStoreProduct } from './data/remoteProducts';
 
 const PAGE_SIZE = 8;
 
@@ -51,39 +48,30 @@ export default function Catalog() {
   const [categoryId, setCategoryId] = useState(null);
   const [page, setPage] = useState(1);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [remote, setRemote] = useState(null);
+  const [catalogProducts, setCatalogProducts] = useState([]);
   const { has, toggle } = useFavorites();
   const categoryTree = useCategoryTree();
   const shop = useContext(ShopContext);
-  const today = todayIso();
 
   useEffect(() => {
     api('/api/productos')
       .then((rows) => {
-        const merged = mergeCatalog(products, rows);
-        if (merged.length > products.length) setRemote(merged);
+        setCatalogProducts(Array.isArray(rows) ? rows.map(toStoreProduct).filter((p) => p.name) : []);
       })
-      .catch(() => {});
+      .catch(() => {
+        setCatalogProducts([]);
+      });
   }, []);
-
-  const priced = useMemo(
-    () =>
-      (remote || products).map((product) => {
-        const offer = offerForName(product.name, listings, today);
-        return offer ? { ...product, price: offer.price, listPrice: offer.base } : product;
-      }),
-    [today, remote],
-  );
 
   const filtered = useMemo(() => {
     const allowed = categoryId ? new Set(collectIds(categoryTree, categoryId) || []) : null;
     const text = query.trim().toLowerCase();
-    return priced.filter((product) => {
+    return catalogProducts.filter((product) => {
       const inCategory = !allowed || allowed.has(product.categoryId);
       const matches = !text || product.name.toLowerCase().includes(text);
       return inCategory && matches;
     });
-  }, [query, categoryId, priced, categoryTree]);
+  }, [query, categoryId, catalogProducts, categoryTree]);
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);

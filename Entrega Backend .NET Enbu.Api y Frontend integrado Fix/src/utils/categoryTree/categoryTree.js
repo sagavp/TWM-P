@@ -34,11 +34,24 @@ export function flattenTree(nodes, depth = 0, path = [], parentId = null) {
   });
 }
 
+export const HIDDEN_PUBLIC_CATEGORY_REGEX = /^Categoria \d+$/;
+
+export function isHiddenPublicCategory(node) {
+  return HIDDEN_PUBLIC_CATEGORY_REGEX.test(String(node?.label ?? node?.nombre ?? '').trim());
+}
+
 // Quita las categorías inactivas (y sus hijas) para mostrarlas a los clientes.
 export function activeTree(nodes) {
   return nodes
     .filter((node) => node.activa !== false)
     .map((node) => (node.children ? { ...node, children: activeTree(node.children) } : node));
+}
+
+// Quita categorías inactivas y categorías autogeneradas (Categoria ####) para las vistas públicas.
+export function publicCategoryTree(nodes) {
+  return (nodes || [])
+    .filter((node) => node.activa !== false && !isHiddenPublicCategory(node))
+    .map((node) => (node.children ? { ...node, children: publicCategoryTree(node.children) } : node));
 }
 
 export function slugify(text) {

@@ -35,7 +35,7 @@ function CategoryForm({ tree, category, defaultParentId, onClose, onSave }) {
   const [label, setLabel] = useState(category?.label || '');
   const [descripcion, setDescripcion] = useState(category?.descripcion || '');
   const [parentId, setParentId] = useState(
-    isEditing ? category.parentId || '' : defaultParentId || 'productos',
+    isEditing ? category.parentId || '' : defaultParentId || '',
   );
   const [activa, setActiva] = useState(category?.activa !== false);
   const [submitted, setSubmitted] = useState(false);
@@ -53,12 +53,11 @@ function CategoryForm({ tree, category, defaultParentId, onClose, onSave }) {
 
   const nameErr = submitted ? labelError(label) : '';
   const descErr = submitted && descripcion.trim().length > 50 ? 'La descripción admite hasta 50 caracteres' : '';
-  const parentErr = submitted && !isRoot && !parentId ? 'Elige la categoría padre' : '';
 
   function handleSubmit(event) {
     event.preventDefault();
     setSubmitted(true);
-    if (labelError(label) || descripcion.trim().length > 50 || (!isRoot && !parentId)) return;
+    if (labelError(label) || descripcion.trim().length > 50) return;
 
     const payload = {
       id: category?.id || null,
@@ -95,13 +94,11 @@ function CategoryForm({ tree, category, defaultParentId, onClose, onSave }) {
         value={parentId}
         disabled={isRoot}
         onChange={(event) => setParentId(event.target.value)}
-        error={Boolean(parentErr)}
-        helperText={parentErr || undefined}
         SelectProps={{ native: true }}
         InputLabelProps={{ shrink: true }}
         fullWidth
       >
-        {isRoot ? <option value="">Categoría Principal</option> : null}
+        <option value="">{isRoot ? 'Categoría Principal' : 'Sin categoría padre (Principal)'}</option>
         {parentOptions.map((item) => (
           <option key={item.id} value={item.id}>
             {item.path}
